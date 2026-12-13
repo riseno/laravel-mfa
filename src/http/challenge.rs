@@ -50,25 +50,41 @@ pub(crate) fn mark_passed(session: &Session, user_id: i64) -> laravel::Result<()
     Ok(())
 }
 
-fn attempts_key(user_id: i64) -> String {
-    format!("mfa:attempts:{user_id}")
+/// The keys `user_id`'s attempts are counted under: the minute's and the day's.
+fn attempts_keys(user_id: i64) -> [String; 2] {
+    [
+        format!("mfa:attempts:{user_id}"),
+        format!("mfa:attempts:day:{user_id}"),
+    ]
 }
 
-/// Count a code `user_id` gave, refusing it past `MFA_MAX_ATTEMPTS` this minute.
+/// Count a code `user_id` gave, refusing it past `MFA_MAX_ATTEMPTS` this minute or
+/// `MFA_MAX_DAILY_ATTEMPTS` today.
 pub(crate) async fn attempt(user_id: i64) -> laravel::Result<()> {
-    let max = u32::try_from(MfaConfig::current().max_attempts).unwrap_or(u32::MAX);
-    match rate_limit::attempt(&attempts_key(user_id), Limit::per_minute(max)).await? {
-        Ok(_) => Ok(()),
-        Err(refused) => Err(Error::TooManyAttempts {
-            retry_after: refused.retry_after().as_secs(),
+    let config = MfaConfig::current();
+    let max = |n: i64| u32::try_from(n).unwrap_or(u32::MAX);
+    let [minute, day] = attempts_keys(user_id);
+    // The minute's limit first, so a code it refuses doesn't spend one of the day's.
+    for (key, limit) in [
+        (minute, Limit::per_minute(max(config.max_attempts))),
+        (day, Limit::per_day(max(config.max_daily_attempts))),
+    ] {
+        if let Err(refused) = rate_limit::attempt(&key, limit).await? {
+            return Err(Error::TooManyAttempts {
+                retry_after: refused.retry_after().as_secs(),
+            }
+            .into());
         }
-        .into()),
     }
+    Ok(())
 }
 
 /// Forget `user_id`'s attempts, once a code was right.
 pub(crate) async fn clear(user_id: i64) -> laravel::Result<()> {
-    rate_limit::clear(&attempts_key(user_id)).await
+    for key in attempts_keys(user_id) {
+        rate_limit::clear(&key).await?;
+    }
+    Ok(())
 }
 
 impl Mfa {
@@ -77,7 +93,7 @@ impl Mfa {
     ///
     /// It fails with `401` for a guest, `NotEnabled` for a user with no factor, `InvalidCode`
     /// when the code is wrong, and `TooManyAttempts` after `MFA_MAX_ATTEMPTS` wrong codes in a
-    /// minute.
+    /// minute or `MFA_MAX_DAILY_ATTEMPTS` in a day.
     ///
     /// ```no_run
     /// use laravel::auth::Auth;

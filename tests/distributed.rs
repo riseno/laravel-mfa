@@ -199,6 +199,44 @@ async fn an_email_code_passes_on_one_server_and_wrong_codes_count_on_all() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wrong_codes_stop_at_the_daily_limit_on_all_servers() {
+    let cluster = servers().await;
+    let (taylor, secret) = enrolled(&cluster, NOW).await;
+    let wrong = async |minute: usize, tries: usize| {
+        cluster.travel_to(&format!("2026-12-13T10:{minute:02}:00Z"));
+        let mut answers = Vec::new();
+        for i in 0..tries {
+            let app = &cluster.apps[(minute + i) % 10];
+            answers.push(challenge::challenge(app, &taylor, "abcdef").await);
+        }
+        answers
+    };
+
+    // Five a minute, as many as a minute allows, across the servers: the day's 100 are checked,
+    // and one more, as the day gives one back every 14.4 minutes...
+    let [checked, refused] = ["invalid_code", "too_many_attempts"];
+    for minute in 0..20 {
+        assert_eq!(wrong(minute, 5).await, [checked; 5]);
+    }
+    assert_eq!(
+        wrong(20, 5).await,
+        [checked, refused, refused, refused, refused]
+    );
+    // ...and a minute later, with the minute's five back, none until the day gives one back.
+    assert_eq!(wrong(21, 1).await, [refused]);
+    assert_eq!(wrong(30, 2).await, [checked, refused]);
+
+    // A right code clears the count.
+    cluster.travel_to("2026-12-13T10:45:00Z");
+    let code = code_at(&secret, "2026-12-13T10:45:00Z");
+    assert_eq!(
+        challenge::challenge(&cluster.apps[3], &taylor, &code).await,
+        "Totp"
+    );
+    assert_eq!(wrong(45, 5).await, [checked; 5]);
+}
+
 #[cfg(feature = "passkeys")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_passkey_answer_passes_on_one_server() {

@@ -204,7 +204,8 @@ impl Mfa {
     /// through `RequireMfa`.
     ///
     /// It fails with `401` for a guest, `PasskeyRejected` when the answer doesn't verify or was
-    /// used already, and `TooManyAttempts` after `MFA_MAX_ATTEMPTS` tries in a minute.
+    /// used already, and `TooManyAttempts` after `MFA_MAX_ATTEMPTS` tries in a minute or
+    /// `MFA_MAX_DAILY_ATTEMPTS` in a day.
     ///
     /// ```no_run
     /// use laravel::auth::Auth;
@@ -274,7 +275,8 @@ impl Mfa {
     /// it passes the second step too.
     ///
     /// It fails with `PasskeyRejected` when the answer doesn't verify, is for no passkey here, or
-    /// was used already, and `TooManyAttempts` after `MFA_MAX_ATTEMPTS` tries in a minute.
+    /// was used already, and `TooManyAttempts` after `MFA_MAX_ATTEMPTS` tries in a minute or
+    /// `MFA_MAX_DAILY_ATTEMPTS` in a day.
     ///
     /// ```no_run
     /// use laravel::auth::Auth;

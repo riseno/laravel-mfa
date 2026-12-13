@@ -22,8 +22,9 @@ item.
 - Passkeys, feature `passkeys`: `passkey_options` and `add_passkey`, `Mfa::challenge_passkey` as
   the second step, and passwordless sign-in with `Mfa::login_options` and `Mfa::login`, with
   `MFA_PASSKEY_ORIGIN` and `MFA_PASSKEY_RP_ID`.
-- `Mfa::challenge(&auth, code)` for any code, with `MFA_MAX_ATTEMPTS` a minute counted across
-  servers, and `.remember_device()` to skip it on that browser for `MFA_REMEMBER_DAYS`.
+- `Mfa::challenge(&auth, code)` for any code, with `MFA_MAX_ATTEMPTS` a minute and
+  `MFA_MAX_DAILY_ATTEMPTS` a day counted across servers, and `.remember_device()` to skip it on
+  that browser for `MFA_REMEMBER_DAYS`.
 - `RequireMfa`, which sends a browser to the challenge or setup page and gives JSON a `403`, and
   `RequireMfa::step_up()` for a challenge passed within `MFA_STEP_UP_MINUTES`, and
   `RequireMfa::setup()` for the pages that change a user's factors: a recent challenge for a user

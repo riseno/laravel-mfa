@@ -10,6 +10,7 @@ use crate::Error;
 /// | `MFA_TOTP_WINDOW` | `1` | How many 30-second steps before and after now a TOTP code may be from |
 /// | `MFA_EMAIL_CODE_MINUTES` | `10` | How long an email code works |
 /// | `MFA_MAX_ATTEMPTS` | `5` | Wrong codes a user may try a minute, across servers |
+/// | `MFA_MAX_DAILY_ATTEMPTS` | `100` | Wrong codes a user may try a day, across servers |
 /// | `MFA_GRACE_DAYS` | `7` | How long a user who must have MFA may sign in without it |
 /// | `MFA_REMEMBER_DAYS` | `30` | How long a remembered device skips the challenge; `0` turns it off |
 /// | `MFA_STEP_UP_MINUTES` | `15` | How long a passed challenge satisfies `RequireMfa::step_up()` |
@@ -44,6 +45,9 @@ pub struct MfaConfig {
     /// How many wrong codes a user may try a minute.
     #[env("MFA_MAX_ATTEMPTS", default = 5)]
     pub max_attempts: i64,
+    /// How many wrong codes a user may try a day.
+    #[env("MFA_MAX_DAILY_ATTEMPTS", default = 100)]
+    pub max_daily_attempts: i64,
     /// How many days a user who must have MFA may sign in without it.
     #[env("MFA_GRACE_DAYS", default = 7)]
     pub grace_days: i64,
@@ -78,6 +82,13 @@ impl MfaConfig {
                 "minutes",
             ),
             ("MFA_MAX_ATTEMPTS", self.max_attempts, 1, 1_000, "attempts"),
+            (
+                "MFA_MAX_DAILY_ATTEMPTS",
+                self.max_daily_attempts,
+                1,
+                100_000,
+                "attempts",
+            ),
             ("MFA_GRACE_DAYS", self.grace_days, 0, 3_650, "days"),
             ("MFA_REMEMBER_DAYS", self.remember_days, 0, 3_650, "days"),
             (
@@ -110,6 +121,7 @@ mod tests {
             totp_window: 1,
             email_code_minutes: 10,
             max_attempts: 5,
+            max_daily_attempts: 100,
             grace_days: 7,
             remember_days: 30,
             step_up_minutes: 15,

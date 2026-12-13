@@ -169,11 +169,15 @@ fn form_error(error: laravel::Error) -> laravel::Error {
   dispatches `FactorEnabled`. The first factor a user confirms counts as passing the challenge in
   this session; another one doesn't, as it proves nothing about the factor they had. A code works
   once, within `MFA_TOTP_WINDOW` 30-second steps of now.
-- **Errors**: a wrong code is `InvalidCode`, and `MFA_MAX_ATTEMPTS` of them a minute
-  `TooManyAttempts`. With `?` in a handler each is a response, `{"message": "That code isn't right.
-  Try again.", "error": "invalid_code"}` with a 422 to a JSON request; `form_error` puts the two a
-  user can fix under the form's field instead. `error.message()` is the sentence for the user, and
-  `error.is_invalid_code()` and the others on `laravel::Error` test for them.
+- **Errors**: a wrong code is `InvalidCode`, and `MFA_MAX_ATTEMPTS` of them a minute, or
+  `MFA_MAX_DAILY_ATTEMPTS` a day, `TooManyAttempts`. With `?` in a handler each is a response,
+  `{"message": "That code isn't right. Try again.", "error": "invalid_code"}` with a 422 to a JSON
+  request; `form_error` puts the two a user can fix under the form's field instead.
+  `error.message()` is the sentence for the user, and `error.is_invalid_code()` and the others on
+  `laravel::Error` test for them.
+- **Guessing**: the day's limit is what holds off someone who has the password. With the defaults,
+  their 100 tries a day pass about 4 times in 10,000, where the minute's limit alone would let
+  7,200 through, about 3 times in 100. The [reference](docs/api.md#the-challenge) has the sums.
 - `user.mfa().disable(Factor::Totp)` turns it off, and `factors()` lists what's on.
 
 ## Recovery codes
@@ -294,7 +298,7 @@ pub async fn login(auth: Auth<User>, Json(credential): Json<Value>) -> laravel::
   `remove_passkey(id)` turns it off, with `FactorDisabled`. `passkeys()` lists them, oldest first.
 - `Mfa::login` signs the user in and counts as the second step too, as it asks the authenticator to
   verify the user. A passkey that doesn't verify is `PasskeyRejected`, and counts toward
-  `MFA_MAX_ATTEMPTS`.
+  the attempt limits.
 - The feature brings in webauthn-rs, which is MPL-2.0.
 
 ## Require the second step

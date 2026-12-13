@@ -39,10 +39,10 @@ pub enum Error {
     #[status(422)]
     InvalidCode,
 
-    /// The user tried `MFA_MAX_ATTEMPTS` wrong codes this minute. `retry_after` is how many seconds
-    /// until they may try again.
+    /// The user tried `MFA_MAX_ATTEMPTS` wrong codes this minute, or `MFA_MAX_DAILY_ATTEMPTS` today.
+    /// `retry_after` is how many seconds until they may try again.
     #[error(
-        "Too many wrong codes: wait {retry_after} seconds, or raise MFA_MAX_ATTEMPTS if users trip it by honest mistakes"
+        "Too many wrong codes: wait {retry_after} seconds, or raise MFA_MAX_ATTEMPTS or MFA_MAX_DAILY_ATTEMPTS if users trip them by honest mistakes"
     )]
     #[status(429)]
     TooManyAttempts { retry_after: u64 },

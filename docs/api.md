@@ -166,6 +166,7 @@ ID that isn't one, and, in production, a default cache store that's `memory`.
 | `MFA_TOTP_WINDOW` | `1` | 0–10 | How many 30-second steps before and after now a TOTP code may be from |
 | `MFA_EMAIL_CODE_MINUTES` | `10` | 1–1440 | How long an email code works |
 | `MFA_MAX_ATTEMPTS` | `5` | 1–1000 | Wrong codes a user may try a minute, across servers |
+| `MFA_MAX_DAILY_ATTEMPTS` | `100` | 1–100000 | Wrong codes a user may try a day, across servers |
 | `MFA_GRACE_DAYS` | `7` | 0–3650 | How long a user who must have MFA may sign in without it |
 | `MFA_REMEMBER_DAYS` | `30` | 0–3650 | How long a remembered device skips the challenge; `0` turns it off |
 | `MFA_STEP_UP_MINUTES` | `15` | 1–1440 | How long a passed challenge satisfies `RequireMfa::step_up()` |
@@ -214,7 +215,7 @@ UsedCode::spend(user_id: i64, Factor, &str) -> bool // true for the one call, on
 
 - `confirm` turns on the pending TOTP or email factor the code is right for. The user's first
   factor counts as passing the challenge in this session; another one doesn't. It counts toward
-  `MFA_MAX_ATTEMPTS`, and fails with `NotEnabled` when none is pending and `InvalidCode` when the
+  the attempt limits, and fails with `NotEnabled` when none is pending and `InvalidCode` when the
   code is wrong.
 - `disable(Factor::Passkey)` removes every passkey and `disable(Factor::RecoveryCode)` every
   recovery code. Nothing changes, and nothing is dispatched, for a factor that isn't on.
@@ -269,7 +270,7 @@ Mfa::login(&Auth<U>, credential: Value) -> U            // signs in, through the
 - The options are webauthn-rs's JSON for `navigator.credentials`, and the credential is the
   browser's answer as JSON. The state between the two requests is in the session.
 - An answer that doesn't verify, isn't to this session's options, or was used already is
-  `PasskeyRejected`. At the challenge and at sign-in it counts toward `MFA_MAX_ATTEMPTS`.
+  `PasskeyRejected`. At the challenge and at sign-in it counts toward the attempt limits.
 - `MFA_PASSKEY_ORIGIN` and `MFA_PASSKEY_RP_ID` are checked at boot, which fails with a `Config`
   error for an origin that isn't a URL or an RP ID that isn't its host or a parent of it.
 - Passwordless sign-in requires user verification, so it counts as both steps.
@@ -282,8 +283,16 @@ PendingChallenge::remember_device(self) -> Self          // and remember this br
 ```
 
 - A guest gets `401`, and a user with no confirmed factor `NotEnabled`.
-- `MFA_MAX_ATTEMPTS` wrong codes a minute, counted per user in the cache, then `TooManyAttempts`
-  with `retry_after` until the minute is up. A right code clears the count.
+- `MFA_MAX_ATTEMPTS` wrong codes a minute and `MFA_MAX_DAILY_ATTEMPTS` a day, counted per user in
+  the cache, then `TooManyAttempts` with `retry_after`, the seconds until the next try. Each limit
+  gives its tries back evenly, so once the day's 100 are spent, one comes back every 14.4 minutes.
+  A right code clears both counts.
+- The day's limit is what holds off a guesser who has the password. With the defaults a code is
+  one of about 4 in a million that pass (TOTP's 3 within the window and an email code), so 100
+  tries a day pass about 4 times in 10,000, and even odds take about five years. The minute's
+  limit alone lets 7,200 a day through: about 3 in 100, and even odds in about 24 days.
+- The guesser spends the user's tries too, so the user gets `TooManyAttempts` while it goes on.
+  `ChallengeFailed` shows it, and changing the password stops it.
 - Passing regenerates the session's ID, notes the user and the time in the session, dispatches
   `ChallengePassed`, and with `.remember_device()` remembers the browser. A wrong code dispatches
   `ChallengeFailed` and fails with `InvalidCode`.
@@ -381,8 +390,8 @@ to match on its fields.
 | `Config { setting, message }` | 500 | `config` | Two-factor authentication isn't set up right yet. |
 
 Its `Display` is for the developer and says what to do next in code, such as "raise
-MFA_MAX_ATTEMPTS if users trip it by honest mistakes". A request that expects JSON gets the plain
-message, the code as `error`, and the variant's fields but `message`:
+MFA_MAX_ATTEMPTS or MFA_MAX_DAILY_ATTEMPTS if users trip them by honest mistakes". A request that
+expects JSON gets the plain message, the code as `error`, and the variant's fields but `message`:
 
 ```json
 { "message": "Too many tries. Try again in 42 seconds.", "error": "too_many_attempts", "retry_after": 42 }

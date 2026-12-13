@@ -209,7 +209,8 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// nothing about the factor they had.
     ///
     /// It fails with `NotEnabled` when nothing is pending, `InvalidCode` when the code is wrong,
-    /// and `TooManyAttempts` after `MFA_MAX_ATTEMPTS` wrong codes in a minute.
+    /// and `TooManyAttempts` after `MFA_MAX_ATTEMPTS` wrong codes in a minute or
+    /// `MFA_MAX_DAILY_ATTEMPTS` in a day.
     ///
     /// ```no_run
     /// use laravel_mfa::prelude::*;
