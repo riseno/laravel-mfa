@@ -1,5 +1,6 @@
 //! Remembered devices: the browser the challenge remembered skips it on `RequireMfa` until the
 //! device expires or is forgotten, and is stored once however many servers it reaches at once.
+//! Its `last_used_at` moves once a minute at most.
 
 mod common;
 mod routes;
@@ -82,12 +83,23 @@ async fn a_remembered_browser_skips_the_challenge_until_it_expires() {
         (id(&taylor), device.id)
     );
 
-    cluster.travel_to("2026-12-20T09:00:00Z");
-    visit(&cluster, &taylor, "first-token").await.assert_ok();
-    let device = devices(&cluster, &taylor).await.pop().unwrap();
+    let last_used = async |at: &str| {
+        cluster.travel_to(at);
+        visit(&cluster, &taylor, "first-token").await.assert_ok();
+        let device = devices(&cluster, &taylor).await.pop().unwrap();
+        device.last_used_at.unwrap().to_string()
+    };
     assert_eq!(
-        device.last_used_at.unwrap().to_string(),
+        last_used("2026-12-20T09:00:00Z").await,
         "2026-12-20T09:00:00Z"
+    );
+    assert_eq!(
+        last_used("2026-12-20T09:00:59Z").await,
+        "2026-12-20T09:00:00Z"
+    );
+    assert_eq!(
+        last_used("2026-12-20T09:01:00Z").await,
+        "2026-12-20T09:01:00Z"
     );
     cluster
         .app()

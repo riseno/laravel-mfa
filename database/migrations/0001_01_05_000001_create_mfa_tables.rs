@@ -15,7 +15,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.unique(["user_id", "factor"]);
         })
         .await?;
-    // Keyed digests, never the codes. Spent by setting `used_at` under a row lock.
+    // Keyed digests, never the codes. Spent by the one `UPDATE .. WHERE used_at IS NULL` that
+    // changes the row.
     tx.schema()
         .create("mfa_recovery_codes", |table| {
             table.id();

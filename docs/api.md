@@ -330,7 +330,8 @@ user.mfa().forget_devices() -> u64             // every one of the user's, as af
 - A remembered device is a random token in an encrypted `mfa_device` cookie, kept as an HMAC with
   the user, the browser's name (`Safari on macOS`), its IP and an expiry `MFA_REMEMBER_DAYS` on.
 - The cookie goes out with the next response through `RequireMfa` or `step_up()`, which writes the
-  row and dispatches `DeviceRemembered`. Each request it lets through notes `last_used_at`.
+  row and dispatches `DeviceRemembered`. The requests it lets through note `last_used_at`, once a
+  minute at most.
 
 ## Events
 

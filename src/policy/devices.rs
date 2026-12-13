@@ -34,17 +34,30 @@ pub(crate) async fn recognizes(request: &Request, user_id: i64) -> laravel::Resu
         return Ok(false);
     };
     let now = laravel::now().timestamp();
-    // ponytail: one UPDATE a request on a remembered device, so forgetting it signs the browser
-    // out at once; keep the pass in the session and check less often if the writes matter.
-    let used = RememberedDevice::query()
+    // ponytail: one SELECT a request on a remembered device, so forgetting it signs the browser
+    // out at once; keep the pass in the session and check less often if the reads matter.
+    let Some(device) = RememberedDevice::query()
         .filter(
             RememberedDevice::user_id.eq(user_id)
                 & RememberedDevice::token_hash.is_in(crypto::digests(&token)?)
                 & RememberedDevice::expires_at.gt(now),
         )
-        .update_values(values! { last_used_at: now })
-        .await?;
-    Ok(used > 0)
+        .first()
+        .await?
+    else {
+        return Ok(false);
+    };
+    // `last_used_at` moves once a minute at most, so a browser's requests don't each write.
+    if device
+        .last_used_at
+        .is_none_or(|at| now.as_second() - at.as_second() >= 60)
+    {
+        RememberedDevice::query()
+            .filter(RememberedDevice::id.eq(device.id))
+            .update_values(values! { last_used_at: now })
+            .await?;
+    }
+    Ok(true)
 }
 
 /// Remember the browser of `session` for `user_id`. The browser's name and IP are the request's,
