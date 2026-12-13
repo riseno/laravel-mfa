@@ -284,9 +284,9 @@ PendingChallenge::remember_device(self) -> Self          // and remember this br
 
 - A guest gets `401`, and a user with no confirmed factor `NotEnabled`.
 - `MFA_MAX_ATTEMPTS` wrong codes a minute and `MFA_MAX_DAILY_ATTEMPTS` a day, counted per user in
-  the cache, then `TooManyAttempts` with `retry_after`, the seconds until the next try. Each limit
-  gives its tries back evenly, so once the day's 100 are spent, one comes back every 14.4 minutes.
-  A right code clears both counts.
+  the cache, then `TooManyAttempts` with `retry_after`, the seconds until the next try, which
+  `message()` gives in minutes past 90 seconds. Each limit gives its tries back evenly, so once
+  the day's 100 are spent, one comes back every 14.4 minutes. A right code clears both counts.
 - The day's limit is what holds off a guesser who has the password. With the defaults a code is
   one of about 4 in a million that pass (TOTP's 3 within the window and an email code), so 100
   tries a day pass about 4 times in 10,000, and even odds take about five years. The minute's
@@ -381,7 +381,7 @@ to match on its fields.
 | --- | --- | --- | --- |
 | `InvalidCode` | 422 | `invalid_code` | That code isn't right. Try again. |
 | `ExpiredCode` | 422 | `expired_code` | That code has expired. Request a new one. |
-| `TooManyAttempts { retry_after }` | 429 | `too_many_attempts` | Too many tries. Try again in {retry_after} seconds. |
+| `TooManyAttempts { retry_after }` | 429 | `too_many_attempts` | Too many tries. Try again in 42 seconds; past 90 seconds, in minutes, such as "in 8 minutes". |
 | `ChallengeRequired` | 403 | `challenge_required` | Confirm it's you with your second factor. |
 | `StepUpRequired` | 403 | `step_up_required` | Confirm it's you with your second factor. |
 | `EnrollmentRequired` | 403 | `enrollment_required` | Set up two-factor authentication to go on. |
@@ -393,10 +393,11 @@ to match on its fields.
 
 Its `Display` is for the developer and says what to do next in code, such as "raise
 MFA_MAX_ATTEMPTS or MFA_MAX_DAILY_ATTEMPTS if users trip them by honest mistakes". A request that
-expects JSON gets the plain message, the code as `error`, and the variant's fields but `message`:
+expects JSON gets the plain message, the code as `error`, and the variant's fields but `message`,
+such as `retry_after` in seconds:
 
 ```json
-{ "message": "Too many tries. Try again in 42 seconds.", "error": "too_many_attempts", "retry_after": 42 }
+{ "message": "Too many tries. Try again in 8 minutes.", "error": "too_many_attempts", "retry_after": 480 }
 ```
 
 A `Config` error is a `500` the app's error page shows, and fails boot when a setting is wrong.

@@ -48,7 +48,8 @@ pub enum Error {
     ExpiredCode,
 
     /// The user tried `MFA_MAX_ATTEMPTS` wrong codes this minute, or `MFA_MAX_DAILY_ATTEMPTS` today.
-    /// `retry_after` is how many seconds until they may try again.
+    /// `retry_after` is how many seconds until they may try again; the user's message gives it in
+    /// minutes past 90 seconds.
     #[error(
         "Too many wrong codes: wait {retry_after} seconds, or raise MFA_MAX_ATTEMPTS or MFA_MAX_DAILY_ATTEMPTS if users trip them by honest mistakes"
     )]
@@ -135,7 +136,12 @@ impl Error {
             Self::InvalidCode => "That code isn't right. Try again.".to_owned(),
             Self::ExpiredCode => "That code has expired. Request a new one.".to_owned(),
             Self::TooManyAttempts { retry_after } => {
-                format!("Too many tries. Try again in {retry_after} seconds.")
+                let wait = match *retry_after {
+                    1 => "1 second".to_owned(),
+                    seconds @ ..=90 => format!("{seconds} seconds"),
+                    seconds => format!("{} minutes", seconds.div_ceil(60)),
+                };
+                format!("Too many tries. Try again in {wait}.")
             }
             Self::ChallengeRequired | Self::StepUpRequired => {
                 "Confirm it's you with your second factor.".to_owned()
@@ -242,13 +248,13 @@ macro_rules! checks {
 
 checks! {
     is_invalid_code => InvalidCode,
+    is_expired_code => ExpiredCode,
     is_too_many_attempts => TooManyAttempts,
     is_challenge_required => ChallengeRequired,
     is_enrollment_required => EnrollmentRequired,
     is_step_up_required => StepUpRequired,
     is_not_enabled => NotEnabled,
     is_already_enabled => AlreadyEnabled,
-    is_expired_code => ExpiredCode,
     is_passkey_rejected => PasskeyRejected,
     is_invalid => Invalid,
     is_config => Config,
@@ -279,6 +285,11 @@ mod tests {
             Error::InvalidCode.body(),
             json!({ "message": "That code isn't right. Try again.", "error": "invalid_code" })
         );
+        let wait = |retry_after| Error::TooManyAttempts { retry_after }.message();
+        assert_eq!(wait(1), "Too many tries. Try again in 1 second.");
+        assert_eq!(wait(90), "Too many tries. Try again in 90 seconds.");
+        assert_eq!(wait(91), "Too many tries. Try again in 2 minutes.");
+        assert_eq!(wait(480), "Too many tries. Try again in 8 minutes.");
         let invalid = Error::Invalid {
             message: "give a name".to_owned(),
         }
