@@ -21,9 +21,8 @@ pub(crate) const PASSED: &str = "mfa.passed";
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub(crate) struct Passed {
     pub(crate) user_id: i64,
-    /// When they passed the challenge, in Unix seconds; `None` for a remembered device, which
-    /// `RequireMfa::step_up()` doesn't take.
-    pub(crate) at: Option<i64>,
+    /// When they passed the challenge, in Unix seconds.
+    pub(crate) at: i64,
 }
 
 /// The request's session, outside a handler's arguments.
@@ -45,7 +44,7 @@ pub(crate) fn mark_passed(session: &Session, user_id: i64) -> laravel::Result<()
         PASSED,
         Passed {
             user_id,
-            at: Some(laravel::now().timestamp().as_second()),
+            at: laravel::now().timestamp().as_second(),
         },
     );
     Ok(())

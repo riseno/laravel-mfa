@@ -1,9 +1,5 @@
 //! The keyed digests and random codes the factors share. A TOTP secret is encrypted instead, by
 //! the `Encrypted` column of [`MfaFactor`](crate::MfaFactor).
-#![allow(
-    dead_code,
-    reason = "the factors of steps 2 to 4 call these; step 5 removes this"
-)]
 
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::crypt::Encrypter;

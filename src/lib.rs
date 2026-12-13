@@ -27,8 +27,10 @@ pub use service_provider::MfaServiceProvider;
 
 /// What most code needs: `use laravel_mfa::prelude::*;`.
 pub mod prelude {
+    #[cfg(feature = "passkeys")]
+    pub use crate::Passkey;
     pub use crate::{
-        Error, Factor, HasMfa, Mfa, MfaError, MfaServiceProvider, RequireMfa, RequireStepUp,
-        Requirement,
+        EmailCodeMail, Error, Factor, HasMfa, Mfa, MfaError, MfaServiceProvider, RememberedDevice,
+        RequireMfa, RequireStepUp, Requirement, TotpSetup,
     };
 }

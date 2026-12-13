@@ -89,10 +89,7 @@ async fn gate(request: &Request, step_up: bool) -> laravel::Result<i64> {
     if step_up {
         let window = MfaConfig::current().step_up_minutes * 60;
         let now = laravel::now().timestamp().as_second();
-        if passed
-            .and_then(|passed| passed.at)
-            .is_some_and(|at| now - at <= window)
-        {
+        if passed.is_some_and(|passed| now - passed.at <= window) {
             return Ok(user.id);
         }
     } else if passed.is_some() {
