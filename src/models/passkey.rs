@@ -20,7 +20,7 @@ pub struct Passkey {
     pub user_id: i64,
     /// What the user called it, such as `MacBook`.
     pub name: String,
-    /// The SHA-256 of the credential ID, in hex, unique across users.
+    /// The HMAC of the credential ID with the app key, in hex, unique across users.
     #[serde(skip)]
     pub credential_hash: String,
     /// The WebAuthn user handle the passkey was made for.

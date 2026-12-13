@@ -46,3 +46,5 @@ webauthn-rs = { version = "0.6", optional = true, features = ["conditional-ui", 
 [dev-dependencies]
 laravel = { package = "laravel-rust", version = "=0.3.0", default-features = false, features = ["database-sqlite", "minijinja"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+# A software passkey, to make and sign credentials in the passkey tests: MPL-2.0, as webauthn-rs.
+webauthn-authenticator-rs = { version = "0.6", features = ["softpasskey"] }

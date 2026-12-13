@@ -190,6 +190,8 @@ impl<U: HasMfa> ServiceProvider for MfaServiceProvider<U> {
 
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(migrations());
+        app.views()
+            .namespace("mfa", laravel::embed!("resources/views"));
         app.instance(Settings {
             users: users::<U>,
             requirement: self.requirement.clone(),

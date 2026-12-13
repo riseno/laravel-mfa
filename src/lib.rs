@@ -21,6 +21,7 @@ pub use events::{
 pub use factors::{Factor, Mfa, totp::TotpSetup};
 pub use http::{PendingChallenge, RequireMfa, RequireStepUp};
 pub use models::*;
+pub use notifications::EmailCodeMail;
 pub use policy::Requirement;
 pub use service_provider::MfaServiceProvider;
 
