@@ -32,12 +32,20 @@ use crate::Factor;
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Error {
-    /// The code is wrong, has expired, or was used already. It counts as an attempt.
+    /// The code is wrong, or was used already. It counts as an attempt.
     #[error(
-        "The code is wrong, expired or used already: show the form again with error.message(), or catch error.is_invalid_code()"
+        "The code is wrong or used already: show the form again with error.message(), or catch error.is_invalid_code()"
     )]
     #[status(422)]
     InvalidCode,
+
+    /// The code is the user's email code, older than `MFA_EMAIL_CODE_MINUTES`. It counts as an
+    /// attempt.
+    #[error(
+        "The email code expired: show the form again with error.message(), which asks for a new code, or catch error.is_expired_code()"
+    )]
+    #[status(422)]
+    ExpiredCode,
 
     /// The user tried `MFA_MAX_ATTEMPTS` wrong codes this minute, or `MFA_MAX_DAILY_ATTEMPTS` today.
     /// `retry_after` is how many seconds until they may try again.
@@ -125,6 +133,7 @@ impl Error {
     pub fn message(&self) -> String {
         match self {
             Self::InvalidCode => "That code isn't right. Try again.".to_owned(),
+            Self::ExpiredCode => "That code has expired. Request a new one.".to_owned(),
             Self::TooManyAttempts { retry_after } => {
                 format!("Too many tries. Try again in {retry_after} seconds.")
             }
@@ -239,6 +248,7 @@ checks! {
     is_step_up_required => StepUpRequired,
     is_not_enabled => NotEnabled,
     is_already_enabled => AlreadyEnabled,
+    is_expired_code => ExpiredCode,
     is_passkey_rejected => PasskeyRejected,
     is_invalid => Invalid,
     is_config => Config,

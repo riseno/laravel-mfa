@@ -164,3 +164,16 @@ pub(crate) async fn verify(factor: &MfaFactor, code: &str) -> laravel::Result<bo
         .await?;
     Ok(true)
 }
+
+/// Whether `code` is the user's email code, past its `expires_at`: refused, but a new one would
+/// pass.
+pub(crate) async fn expired(user_id: i64, code: &str) -> laravel::Result<bool> {
+    EmailCode::query()
+        .filter(
+            EmailCode::user_id.eq(user_id)
+                & EmailCode::expires_at.le(laravel::now())
+                & EmailCode::code_hash.is_in(crypto::digests(code.trim())?),
+        )
+        .exists()
+        .await
+}

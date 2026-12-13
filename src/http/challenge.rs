@@ -169,7 +169,7 @@ impl<U: HasMfa> PendingChallenge<'_, U> {
         }
         let Some(factor) = check(user_id, &confirmed, self.code).await? else {
             ChallengeFailed { user_id }.dispatch().await?;
-            return Err(Error::InvalidCode.into());
+            return Err(factors::refusal(&confirmed, self.code).await?);
         };
         clear(user_id).await?;
         mark_passed(&session, user_id)?;

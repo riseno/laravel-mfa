@@ -151,10 +151,12 @@ pub async fn confirm(
     Ok(Redirect::back().with("status", "Two-factor sign-in is on."))
 }
 
-/// A wrong code, or too many, as the form's error under `code`; anything else as it is.
+/// A wrong or expired code, or too many, as the form's error under `code`; anything else as it is.
 fn form_error(error: laravel::Error) -> laravel::Error {
     match laravel_mfa::Error::from_laravel(&error) {
-        Some(refusal) if error.is_invalid_code() || error.is_too_many_attempts() => {
+        Some(refusal)
+            if error.is_invalid_code() || error.is_expired_code() || error.is_too_many_attempts() =>
+        {
             InvalidInput::new().with("code", refusal.message()).into()
         }
         _ => error,
@@ -169,10 +171,11 @@ fn form_error(error: laravel::Error) -> laravel::Error {
   dispatches `FactorEnabled`. The first factor a user confirms counts as passing the challenge in
   this session; another one doesn't, as it proves nothing about the factor they had. A code works
   once, within `MFA_TOTP_WINDOW` 30-second steps of now.
-- **Errors**: a wrong code is `InvalidCode`, and `MFA_MAX_ATTEMPTS` of them a minute, or
-  `MFA_MAX_DAILY_ATTEMPTS` a day, `TooManyAttempts`. With `?` in a handler each is a response,
+- **Errors**: a wrong code is `InvalidCode`, an email code past `MFA_EMAIL_CODE_MINUTES`
+  `ExpiredCode`, and `MFA_MAX_ATTEMPTS` wrong codes a minute, or `MFA_MAX_DAILY_ATTEMPTS` a day,
+  `TooManyAttempts`. With `?` in a handler each is a response,
   `{"message": "That code isn't right. Try again.", "error": "invalid_code"}` with a 422 to a JSON
-  request; `form_error` puts the two a user can fix under the form's field instead.
+  request; `form_error` puts the three a user can fix under the form's field instead.
   `error.message()` is the sentence for the user, and `error.is_invalid_code()` and the others on
   `laravel::Error` test for them.
 - **Guessing**: the day's limit is what holds off someone who has the password. With the defaults,

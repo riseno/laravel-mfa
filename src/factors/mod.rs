@@ -10,7 +10,7 @@ pub(crate) mod totp;
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::{HasMfa, MfaFactor, UserMfa, testing};
+use crate::{Error, HasMfa, MfaFactor, UserMfa, testing};
 
 /// A way through the second step. Stored as its name in snake case, such as `recovery_code`.
 ///
@@ -77,4 +77,15 @@ pub(crate) async fn verify(factor: &MfaFactor, code: &str) -> laravel::Result<bo
         Factor::Email => email::verify(factor, code).await,
         Factor::RecoveryCode | Factor::Passkey => Ok(false),
     }
+}
+
+/// Why `code` passed none of `rows`: [`Error::ExpiredCode`] when one is the email row and `code`
+/// its expired code, or else [`Error::InvalidCode`].
+pub(crate) async fn refusal(rows: &[MfaFactor], code: &str) -> laravel::Result<laravel::Error> {
+    if let Some(row) = rows.iter().find(|row| row.factor == Factor::Email)
+        && email::expired(row.user_id, code).await?
+    {
+        return Ok(Error::ExpiredCode.into());
+    }
+    Ok(Error::InvalidCode.into())
 }

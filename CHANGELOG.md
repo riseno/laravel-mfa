@@ -19,7 +19,8 @@ item.
 - Ten recovery codes of `XXXXX-XXXXX`, kept as HMACs and shown once, with `RecoveryCodeUsed` and
   how many are left.
 - Email codes: `enable_email` and `Mfa::send_email_code`, six digits that work for
-  `MFA_EMAIL_CODE_MINUTES`, the newest only, mailed as `EmailCodeMail`.
+  `MFA_EMAIL_CODE_MINUTES`, the newest only, mailed as `EmailCodeMail`, and `ExpiredCode` for
+  one past its time.
 - Passkeys, feature `passkeys`: `passkey_options` and `add_passkey`, `Mfa::challenge_passkey` as
   the second step, and passwordless sign-in with `Mfa::login_options` and `Mfa::login`, with
   `MFA_PASSKEY_ORIGIN` and `MFA_PASSKEY_RP_ID`.

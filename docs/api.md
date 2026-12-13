@@ -295,7 +295,8 @@ PendingChallenge::remember_device(self) -> Self          // and remember this br
   `ChallengeFailed` shows it, and changing the password stops it.
 - Passing regenerates the session's ID, notes the user and the time in the session, dispatches
   `ChallengePassed`, and with `.remember_device()` remembers the browser. A wrong code dispatches
-  `ChallengeFailed` and fails with `InvalidCode`.
+  `ChallengeFailed` and fails with `InvalidCode`, or `ExpiredCode` for an email code past
+  `MFA_EMAIL_CODE_MINUTES`.
 
 ## The middleware
 
@@ -379,6 +380,7 @@ to match on its fields.
 | Variant | Status | `code()` | `message()`, for the user |
 | --- | --- | --- | --- |
 | `InvalidCode` | 422 | `invalid_code` | That code isn't right. Try again. |
+| `ExpiredCode` | 422 | `expired_code` | That code has expired. Request a new one. |
 | `TooManyAttempts { retry_after }` | 429 | `too_many_attempts` | Too many tries. Try again in {retry_after} seconds. |
 | `ChallengeRequired` | 403 | `challenge_required` | Confirm it's you with your second factor. |
 | `StepUpRequired` | 403 | `step_up_required` | Confirm it's you with your second factor. |

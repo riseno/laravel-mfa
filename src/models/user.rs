@@ -236,8 +236,8 @@ impl<U: HasMfa> UserMfa<'_, U> {
         }
         // A new factor proves its own code, not the one the user had: only the first passes.
         let first = !MfaFactor::confirmed(user_id).exists().await?;
-        for row in pending {
-            if !factors::verify(&row, code).await? {
+        for row in &pending {
+            if !factors::verify(row, code).await? {
                 continue;
             }
             let now = laravel::now().timestamp();
@@ -266,7 +266,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
             }
             return Ok(row.factor);
         }
-        Err(Error::InvalidCode.into())
+        Err(factors::refusal(&pending, code).await?)
     }
 
     /// Turn `factor` off, and delete what it kept: the TOTP secret, the email code, the recovery

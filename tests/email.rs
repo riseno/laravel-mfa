@@ -97,7 +97,7 @@ async fn an_email_code_passes_once_across_ten_servers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_expired_code_and_a_replaced_code_fail() {
-    let cluster = cluster(1).await;
+    let cluster = servers(1).await;
     cluster.travel_to("2026-12-13T09:00:00Z");
     let taylor = cluster.on(0, async || user("Taylor").await).await;
     let send = || {
@@ -121,10 +121,32 @@ async fn an_expired_code_and_a_replaced_code_fail() {
     cluster.travel_to("2026-12-13T09:10:01Z");
     assert_eq!(
         error(&confirm(&expired).await.unwrap_err()),
-        Error::InvalidCode
+        Error::ExpiredCode
     );
     let fresh = send().await;
     assert_eq!(confirm(&fresh).await.unwrap(), Factor::Email);
+
+    let post = |uri: &'static str| {
+        cluster
+            .app()
+            .post(uri)
+            .acting_as(&taylor)
+            .header("Sec-Fetch-Site", "same-origin")
+    };
+    let code = mailed(&cluster, 0, async || {
+        post("/email-code").await.assert_successful();
+    })
+    .await;
+    cluster.travel_to("2026-12-13T09:20:02Z");
+    let refused = post("/challenge")
+        .header("accept", "application/json")
+        .json(serde_json::json!({ "code": code }))
+        .await;
+    refused.assert_status(422);
+    assert_eq!(
+        refused.json()["message"],
+        "That code has expired. Request a new one."
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
