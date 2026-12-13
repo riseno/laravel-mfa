@@ -43,6 +43,31 @@ impl RequireMfa {
     pub fn step_up() -> RequireStepUp {
         RequireStepUp
     }
+
+    /// Middleware for the pages that change a user's factors: setting one up, confirming it,
+    /// adding a passkey, new recovery codes, turning a factor off. A user with a confirmed factor
+    /// passes the challenge within `MFA_STEP_UP_MINUTES` first, so a stolen password can't add
+    /// a factor of its own or remove theirs; a user with none goes through to enroll their first,
+    /// even one `RequireMfa` sends here.
+    ///
+    /// ```no_run
+    /// # use laravel::routing::Router;
+    /// # async fn show() {}
+    /// # async fn enable() {}
+    /// use laravel::auth::Authenticate;
+    /// use laravel_mfa::RequireMfa;
+    ///
+    /// # fn routes(route: &mut Router) {
+    /// route.middleware((Authenticate, RequireMfa::setup())).group(|route| {
+    ///     route.get("/settings/two-factor", show);
+    ///     route.post("/settings/two-factor/totp", enable);
+    /// });
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn setup() -> ProtectSetup {
+        ProtectSetup
+    }
 }
 
 /// The middleware [`RequireMfa::step_up`] returns.
@@ -54,22 +79,45 @@ impl RequireMfa {
 #[non_exhaustive]
 pub struct RequireStepUp;
 
+/// The middleware [`RequireMfa::setup`] returns.
+///
+/// ```no_run
+/// let middleware: laravel_mfa::ProtectSetup = laravel_mfa::RequireMfa::setup();
+/// ```
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct ProtectSetup;
+
+/// What a request behind each middleware needs.
+#[derive(Clone, Copy, PartialEq)]
+enum Need {
+    Pass,
+    StepUp,
+    Setup,
+}
+
 impl Middleware for RequireMfa {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        guard(request, next, false).await
+        guard(request, next, Need::Pass).await
     }
 }
 
 impl Middleware for RequireStepUp {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        guard(request, next, true).await
+        guard(request, next, Need::StepUp).await
+    }
+}
+
+impl Middleware for ProtectSetup {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        guard(request, next, Need::Setup).await
     }
 }
 
 /// `request`'s response once [`gate`] lets it through, with the cookie of a device the challenge
 /// just remembered.
-async fn guard(request: Request, next: Next, step_up: bool) -> laravel::Result<Response> {
-    let user_id = gate(&request, step_up).await?;
+async fn guard(request: Request, next: Next, need: Need) -> laravel::Result<Response> {
+    let user_id = gate(&request, need).await?;
     let device = policy::devices::store(&request, user_id).await?;
     let response = next.run(request).await;
     Ok(match device {
@@ -80,38 +128,39 @@ async fn guard(request: Request, next: Next, step_up: bool) -> laravel::Result<R
 
 /// The user's key when `request` may go on, or the refusal the provider's renderer turns into a
 /// redirect, or a `403` for JSON.
-async fn gate(request: &Request, step_up: bool) -> laravel::Result<i64> {
+async fn gate(request: &Request, need: Need) -> laravel::Result<i64> {
     let settings = laravel::resolve::<Settings>().await?;
     let Some(user) = (settings.users)(request).await? else {
         return Err(laravel_http::auth::unauthenticated());
     };
     let passed = challenge::passed(request.session()?, user.id);
-    if step_up {
+    if need == Need::Pass {
+        if passed.is_some() {
+            return Ok(user.id);
+        }
+    } else {
         let window = MfaConfig::current().step_up_minutes * 60;
         let now = laravel::now().timestamp().as_second();
         if passed.is_some_and(|passed| now - passed.at <= window) {
             return Ok(user.id);
         }
-    } else if passed.is_some() {
-        return Ok(user.id);
     }
     let enabled = MfaFactor::confirmed(user.id).exists().await?;
-    if step_up {
-        return Err(if enabled {
-            Error::StepUpRequired
-        } else {
-            Error::EnrollmentRequired
+    match (need, enabled) {
+        (Need::StepUp | Need::Setup, true) => Err(Error::StepUpRequired.into()),
+        (Need::StepUp, false) => Err(Error::EnrollmentRequired.into()),
+        (Need::Setup, false) => Ok(user.id),
+        (Need::Pass, true) => {
+            if !policy::devices::recognizes(request, user.id).await? {
+                return Err(Error::ChallengeRequired.into());
+            }
+            Ok(user.id)
         }
-        .into());
-    }
-    if enabled {
-        if !policy::devices::recognizes(request, user.id).await? {
-            return Err(Error::ChallengeRequired.into());
+        (Need::Pass, false) => {
+            if policy::must_enroll(&settings.requirement, &user).await? {
+                return Err(Error::EnrollmentRequired.into());
+            }
+            Ok(user.id)
         }
-        return Ok(user.id);
     }
-    if policy::must_enroll(&settings.requirement, &user).await? {
-        return Err(Error::EnrollmentRequired.into());
-    }
-    Ok(user.id)
 }

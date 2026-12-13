@@ -25,7 +25,9 @@ item.
 - `Mfa::challenge(&auth, code)` for any code, with `MFA_MAX_ATTEMPTS` a minute counted across
   servers, and `.remember_device()` to skip it on that browser for `MFA_REMEMBER_DAYS`.
 - `RequireMfa`, which sends a browser to the challenge or setup page and gives JSON a `403`, and
-  `RequireMfa::step_up()` for a challenge passed within `MFA_STEP_UP_MINUTES`.
+  `RequireMfa::step_up()` for a challenge passed within `MFA_STEP_UP_MINUTES`, and
+  `RequireMfa::setup()` for the pages that change a user's factors: a recent challenge for a user
+  with one, open to a user without.
 - `Requirement::Everyone` and `Requirement::roles(..)`, and `Requirement::Organizations` with
   feature `organization`, each with a grace of `MFA_GRACE_DAYS` that starts once per user.
 - Remembered devices: `devices`, `forget_device` and `forget_devices`.

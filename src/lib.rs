@@ -20,7 +20,7 @@ pub use events::{
     RecoveryCodeUsed, RecoveryCodesGenerated,
 };
 pub use factors::{Factor, Mfa, totp::TotpSetup};
-pub use http::{PendingChallenge, RequireMfa, RequireStepUp};
+pub use http::{PendingChallenge, ProtectSetup, RequireMfa, RequireStepUp};
 pub use models::*;
 pub use notifications::{EmailCodeMail, FactorEnabledMail, RecoveryCodeUsedMail};
 pub use policy::Requirement;
@@ -32,6 +32,7 @@ pub mod prelude {
     pub use crate::Passkey;
     pub use crate::{
         EmailCodeMail, Error, Factor, FactorEnabledMail, HasMfa, Mfa, MfaError, MfaServiceProvider,
-        RecoveryCodeUsedMail, RememberedDevice, RequireMfa, RequireStepUp, Requirement, TotpSetup,
+        ProtectSetup, RecoveryCodeUsedMail, RememberedDevice, RequireMfa, RequireStepUp,
+        Requirement, TotpSetup,
     };
 }

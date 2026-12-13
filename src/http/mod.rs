@@ -4,4 +4,4 @@ pub(crate) mod challenge;
 mod middleware;
 
 pub use challenge::PendingChallenge;
-pub use middleware::{RequireMfa, RequireStepUp};
+pub use middleware::{ProtectSetup, RequireMfa, RequireStepUp};

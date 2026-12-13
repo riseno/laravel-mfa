@@ -166,7 +166,8 @@ fn form_error(error: laravel::Error) -> laravel::Error {
   again replaces it, and once the app is confirmed it's `AlreadyEnabled`. `setup.url` is the
   `otpauth://` URL the QR code holds, and `MFA_ISSUER` the name the app shows beside the code.
 - `confirm(code)` turns on the pending factor the code is for, an app's or an email code's,
-  dispatches `FactorEnabled`, and counts as passing the challenge in this session. A code works
+  dispatches `FactorEnabled`. The first factor a user confirms counts as passing the challenge in
+  this session; another one doesn't, as it proves nothing about the factor they had. A code works
   once, within `MFA_TOTP_WINDOW` 30-second steps of now.
 - **Errors**: a wrong code is `InvalidCode`, and `MFA_MAX_ATTEMPTS` of them a minute
   `TooManyAttempts`. With `?` in a handler each is a response, `{"message": "That code isn't right.
@@ -304,8 +305,6 @@ use laravel_mfa::RequireMfa;
 # mod two_factor { pub async fn challenge() {} pub async fn pass() {} pub async fn settings() {} pub async fn enable_totp() {} pub async fn confirm() {} }
 # mod dashboard { pub async fn show() {} }
 # mod account { pub async fn destroy() {} }
-# #[derive(Clone, Copy)] struct Enrolling;
-# impl laravel::http::Middleware for Enrolling { async fn handle(&self, request: laravel::http::Request, next: laravel::http::Next) -> laravel::Result<laravel::http::Response> { Ok(next.run(request).await) } }
 
 pub fn routes(route: &mut Router) {
     // The challenge, for a user who signed in with a password
@@ -313,8 +312,8 @@ pub fn routes(route: &mut Router) {
         route.get("/two-factor-challenge", two_factor::challenge);
         route.post("/two-factor-challenge", two_factor::pass);
     });
-    // The setup page, behind the middleware below
-    route.middleware((Authenticate, Enrolling)).group(|route| {
+    // The setup page: a recent challenge for a user with a factor, open to one without
+    route.middleware((Authenticate, RequireMfa::setup())).group(|route| {
         route.get("/settings/two-factor", two_factor::settings);
         route.post("/settings/two-factor/totp", two_factor::enable_totp);
         route.post("/settings/two-factor/confirm", two_factor::confirm);
@@ -362,38 +361,18 @@ pub async fn pass(auth: Auth<User>, Valid(form): Valid<Challenge>) -> laravel::R
 - **`RequireMfa::step_up()`** asks again unless the challenge was passed within
   `MFA_STEP_UP_MINUTES`, as Laravel's `password.confirm` does, on a remembered device too
   (`step_up_required`). It sends a user with no factor to the setup page.
+- **`RequireMfa::setup()`** goes on every route that changes a user's factors: setting one up,
+  confirming it, passkeys, recovery codes, turning one off, the remembered devices. A user with a
+  factor needs the challenge passed within `MFA_STEP_UP_MINUTES` there, and a remembered device
+  doesn't count, so a stolen password can't add a factor of its own or take theirs away; a user with none
+  goes through to enroll their first. `RequireMfa` or `step_up()` there would send a user who must
+  enroll round and round, and `Authenticate` alone would let the password change the factors.
 - **`Mfa::challenge`** works out which factor the code is for. Passing it regenerates the session's
   ID and dispatches `ChallengePassed`; a wrong code is `InvalidCode` and dispatches
   `ChallengeFailed`, and a user with no factor gets `NotEnabled`.
 - **The pages** are `/two-factor-challenge` and `/settings/two-factor`, or the provider's
   `.challenge_page(..)` and `.setup_page(..)`. They're the app's to write, as is the login: sign the
   user in with `auth.login(..)` as before, and `RequireMfa` takes it from there.
-
-The setup page needs a guard of its own. `RequireMfa` there sends a user who must enroll back to
-it, round and round, and `step_up()` sends a user with no factor there; with `Authenticate` alone,
-a stolen password could add a passkey or regenerate the recovery codes. `Enrolling` asks a user who
-has a factor for a recent challenge, and lets one who has none through to enroll:
-
-```rust,no_run
-# use laravel_mfa::prelude::*;
-# #[laravel::model::model] #[derive(laravel::auth::Authenticatable)] pub struct User { pub id: u64, pub email: String, #[serde(skip)] pub password: laravel::hash::PasswordHash, #[serde(skip)] pub remember_token: Option<laravel::auth::RememberToken> }
-# impl HasMfa for User {}
-use laravel::http::{Middleware, Next, Request, Response};
-
-#[derive(Clone, Copy)]
-pub struct Enrolling;
-
-impl Middleware for Enrolling {
-    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        match request.user::<User>().await? {
-            Some(user) if user.mfa().enabled().await? => {
-                RequireMfa::step_up().handle(request, next).await
-            }
-            _ => Ok(next.run(request).await),
-        }
-    }
-}
-```
 
 ## Remembered devices
 
@@ -584,8 +563,6 @@ app.get("/dashboard")
 ## Not supported yet
 
 - SMS codes, and a WorkOS bridge.
-- A middleware for the setup page: write `Enrolling`, as in
-  [Require the second step](#require-the-second-step).
 - Several authenticator apps per user: one app each; passkeys are the way to have several devices.
 
 ## Testing the crate

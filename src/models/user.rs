@@ -204,8 +204,9 @@ impl<U: HasMfa> UserMfa<'_, U> {
     }
 
     /// Confirm the pending factor that `code` is right for, with the first code from it, and
-    /// return which it was. It counts as passing the challenge in this session, so the user
-    /// isn't asked for a code they just gave.
+    /// return which it was. The user's first factor counts as passing the challenge in this
+    /// session, so they aren't asked for a code they just gave; another one doesn't, as it proves
+    /// nothing about the factor they had.
     ///
     /// It fails with `NotEnabled` when nothing is pending, `InvalidCode` when the code is wrong,
     /// and `TooManyAttempts` after `MFA_MAX_ATTEMPTS` wrong codes in a minute.
@@ -232,6 +233,8 @@ impl<U: HasMfa> UserMfa<'_, U> {
         if pending.is_empty() {
             return Err(Error::NotEnabled.into());
         }
+        // A new factor proves its own code, not the one the user had: only the first passes.
+        let first = !MfaFactor::confirmed(user_id).exists().await?;
         for row in pending {
             if !factors::verify(&row, code).await? {
                 continue;
@@ -257,7 +260,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
             })
             .await?;
             challenge::clear(user_id).await?;
-            if let Some(session) = challenge::session() {
+            if let Some(session) = challenge::session().filter(|_| first) {
                 challenge::mark_passed(&session, user_id)?;
             }
             return Ok(row.factor);

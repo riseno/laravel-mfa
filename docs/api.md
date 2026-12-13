@@ -45,6 +45,7 @@ providers.add(
 impl HasMfa for User {}                                 // reads `email` and `role`; override either
 route.middleware((Authenticate, RequireMfa)).group(|route| ..);           // through the second step
 route.middleware((Authenticate, RequireMfa::step_up())).group(|route| ..); // within MFA_STEP_UP_MINUTES
+route.middleware((Authenticate, RequireMfa::setup())).group(|route| ..);   // the setup pages
 
 // Enroll
 let setup = user.mfa().enable_totp().await?;            // TotpSetup: secret, url, qr_svg()
@@ -88,7 +89,7 @@ inside it.
 | `Mfa` | The facade for the signed-in request: `challenge`, `send_email_code`, `challenge_passkey`, `login`; `Mfa::for_(&user)` is `user.mfa()` |
 | `Factor` | `Totp`, `RecoveryCode`, `Email`, `Passkey`, stored in snake case |
 | `Requirement` | Who must have MFA: `None` (default), `Everyone`, `Roles(..)`, `Organizations` |
-| `RequireMfa`, `RequireStepUp` | The middleware: the challenge for a user with MFA, the setup page for one who must enroll; `RequireMfa::step_up()` for a recent challenge |
+| `RequireMfa`, `RequireStepUp`, `ProtectSetup` | The middleware: the challenge for a user with MFA, the setup page for one who must enroll; `RequireMfa::step_up()` for a recent challenge; `RequireMfa::setup()` for the pages that change factors |
 | `MfaFactor`, `RecoveryCode`, `UsedCode`, `EmailCode`, `Passkey`, `RememberedDevice`, `MfaRequirement` | The models, one per table |
 | `MfaConfig` | The settings, from `MFA_*` variables |
 | Events | `FactorEnabled`, `FactorDisabled`, `RecoveryCodesGenerated`, `RecoveryCodeUsed`, `ChallengePassed`, `ChallengeFailed`, `DeviceRemembered` |
@@ -113,6 +114,8 @@ and `MfaError`.
   form.
 - **`step_up()`** on the middleware, as Laravel's `password.confirm`: the same challenge passed
   again, within a window.
+- **`setup()`** on the middleware, for the setup pages: `step_up()` for a user with a factor, and
+  open to one without, who would otherwise be sent to the page they're on.
 - **`Requirement`**, not a callback: three policies and `None`. An app with its own rule leaves it
   `None` and sends users to the setup page itself.
 
@@ -136,6 +139,7 @@ Requirement::{None, Everyone, Roles(Vec<String>), Organizations} // Organization
 Requirement::roles(["admin", "billing"]) -> Requirement
 RequireMfa                                    // middleware
 RequireMfa::step_up() -> RequireStepUp        // middleware
+RequireMfa::setup() -> ProtectSetup           // middleware, for the setup pages
 ```
 
 The provider registers the `mfa_*` migrations, the `mfa::` mail views, the `mfa:prune` command
@@ -184,7 +188,7 @@ routes an app writes, as the README's are, and what each handler calls.
 | `POST /two-factor-challenge` | `Authenticate` | `Mfa::challenge(&auth, code)`, `.remember_device()` when the box is ticked |
 | `POST /two-factor-challenge/email` | `Authenticate` | `Mfa::send_email_code(&auth)` |
 | `POST /two-factor-challenge/passkey` | `Authenticate` | `Mfa::challenge_passkey(&auth, credential)` |
-| `GET /settings/two-factor` | `Authenticate`, the app's `Enrolling` | `factors()`, `recovery_codes_left()`, `passkeys()`, `devices()` |
+| `GET /settings/two-factor` | `Authenticate`, `RequireMfa::setup()` | `factors()`, `recovery_codes_left()`, `passkeys()`, `devices()` |
 | `POST /settings/two-factor/totp` | as above | `enable_totp()`, showing `qr_svg()` and `secret` |
 | `POST /settings/two-factor/email` | as above | `enable_email()` |
 | `POST /settings/two-factor/confirm` | as above | `confirm(code)`, then `generate_recovery_codes()` |
@@ -208,8 +212,8 @@ user.mfa().disable(Factor) -> ()               // deletes what it kept; FactorDi
 UsedCode::spend(user_id: i64, Factor, &str) -> bool // true for the one call, on any server, that spends it
 ```
 
-- `confirm` turns on the pending TOTP or email factor the code is right for, and counts as
-  passing the challenge in this session. It counts toward `MFA_MAX_ATTEMPTS`, and fails with
+- `confirm` turns on the pending TOTP or email factor the code is right for. The user's first
+  factor counts as passing the challenge in this session; another one doesn't. It counts toward `MFA_MAX_ATTEMPTS`, and fails with
   `NotEnabled` when none is pending and `InvalidCode` when the code is wrong.
 - `disable(Factor::Passkey)` removes every passkey and `disable(Factor::RecoveryCode)` every
   recovery code. Nothing changes, and nothing is dispatched, for a factor that isn't on.
@@ -292,6 +296,12 @@ grace is over, and let through until then. Put it after `Authenticate`: a guest 
 `RequireMfa::step_up()` lets a request through when the challenge was passed within
 `MFA_STEP_UP_MINUTES`, and refuses it with `StepUpRequired` otherwise. A remembered device doesn't
 count, and a user with no factor gets `EnrollmentRequired`, whatever the requirement.
+
+`RequireMfa::setup()` is for the routes that change a user's factors. A user with a confirmed
+factor needs the challenge passed within `MFA_STEP_UP_MINUTES`, as for `step_up()`, and gets
+`StepUpRequired` otherwise; a user without one goes through, whatever the requirement, to enroll
+their first. Without it, a password alone could add a passkey of its own, confirm an app of its
+own, or turn off the factor the user had.
 
 The provider turns the refusals into redirects for a browser and `403` for JSON: see
 [Setup](#setup).
