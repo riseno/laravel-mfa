@@ -283,9 +283,9 @@ pub async fn login(auth: Auth<User>, Json(credential): Json<Value>) -> laravel::
 - **The origin and RP ID**: a browser answers only the site a passkey was made for, its relying
   party. `MFA_PASSKEY_ORIGIN` is the origin the answer must come from, `APP_URL` unless set, and
   `MFA_PASSKEY_RP_ID` the relying party, the origin's host unless set. Set the RP ID to a parent
-  domain, such as `example.com` for `app.example.com`, to share passkeys across subdomains. A
-  passkey call fails with a `500` that names the setting for one that isn't the origin's host or a
-  parent of it. Passkeys made under one RP ID don't work under another.
+  domain, such as `example.com` for `app.example.com`, to share passkeys across subdomains. Boot
+  refuses an origin that isn't a URL, or an RP ID that isn't its host or a parent of it, with an
+  error that names the setting. Passkeys made under one RP ID don't work under another.
 - The options and the answer are two requests, with the state between them in the session, so
   these routes go in the `web` group.
 - The first passkey turns the factor on and dispatches `FactorEnabled`, and removing the last with

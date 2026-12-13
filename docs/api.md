@@ -152,8 +152,8 @@ and its daily schedule. It renders the package's refusals:
 - The developer's message goes to the log at `debug`.
 
 Boot fails, with an error that names what to fix, for an `MFA_*` number out of range, a challenge
-or setup page that isn't a path on the site (it must start with one `/`), and, in production, a
-default cache store that's `memory`.
+or setup page that isn't a path on the site (it must start with one `/`), a passkey origin or RP
+ID that isn't one, and, in production, a default cache store that's `memory`.
 
 ## Settings
 
@@ -267,9 +267,8 @@ Mfa::login(&Auth<U>, credential: Value) -> U            // signs in, through the
   browser's answer as JSON. The state between the two requests is in the session.
 - An answer that doesn't verify, isn't to this session's options, or was used already is
   `PasskeyRejected`. At the challenge and at sign-in it counts toward `MFA_MAX_ATTEMPTS`.
-- `MFA_PASSKEY_ORIGIN` and `MFA_PASSKEY_RP_ID` are checked by each passkey call, which fails with
-  a `Config` error for an origin that isn't a URL or an RP ID that isn't its host or a parent of
-  it.
+- `MFA_PASSKEY_ORIGIN` and `MFA_PASSKEY_RP_ID` are checked at boot, which fails with a `Config`
+  error for an origin that isn't a URL or an RP ID that isn't its host or a parent of it.
 - Passwordless sign-in requires user verification, so it counts as both steps.
 
 ## The challenge

@@ -37,4 +37,5 @@ item.
 - `laravel_mfa::testing`: `fake()`, under which every factor takes `"000000"`, its assertions, and
   `pass_challenge(&user)`.
 - Errors with a status, a plain message, a code and a JSON body, and boot checks for settings out
-  of range, pages that aren't paths, and the `memory` cache store in production.
+  of range, pages that aren't paths, a passkey origin or RP ID that isn't one, and the `memory`
+  cache store in production.

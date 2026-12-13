@@ -1,5 +1,6 @@
 //! Passkeys, with a software authenticator: one answer passes the challenge once across servers,
-//! a cloned authenticator's older counter is refused, and a passkey signs in without a password.
+//! a cloned authenticator's older counter is refused, a passkey signs in without a password, and
+//! boot refuses an origin or RP ID that isn't one.
 //! The servers keep sessions in cookies, so a ceremony started on one finishes on another, and a
 //! replayed request carries the same state to every server.
 
@@ -141,4 +142,30 @@ async fn a_passkey_signs_in_and_removing_the_last_turns_passkeys_off() {
             assert!(taylor.mfa().factors().await.unwrap().is_empty());
         })
         .await;
+}
+
+#[tokio::test]
+async fn boot_refuses_an_origin_or_relying_party_that_isnt_one() {
+    for (env, setting) in [
+        (
+            vec![("MFA_PASSKEY_ORIGIN", "example.com")],
+            "MFA_PASSKEY_ORIGIN",
+        ),
+        (
+            vec![
+                ("MFA_PASSKEY_ORIGIN", "https://example.com"),
+                ("MFA_PASSKEY_RP_ID", "evil.test"),
+            ],
+            "MFA_PASSKEY_RP_ID",
+        ),
+    ] {
+        let app = application("sqlite::memory:")
+            .with_envs(env)
+            .with_providers(|providers| {
+                providers.add(MfaServiceProvider::<User>::new());
+            })
+            .create();
+        let error = app.boot().await.unwrap_err().to_string();
+        assert!(error.contains(&format!(": {setting} is ")), "{error}");
+    }
 }

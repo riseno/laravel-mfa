@@ -3,6 +3,7 @@
 //! another started, and each challenge passes once.
 
 use laravel::auth::Auth;
+use laravel::config::Config;
 use laravel::db::{self, col, values};
 use laravel::session::Session;
 use serde_json::Value;
@@ -335,11 +336,13 @@ impl Mfa {
     }
 }
 
-/// The relying party: `MFA_PASSKEY_RP_ID`, the origin's host unless it's set, for
-/// `MFA_PASSKEY_ORIGIN`, `APP_URL` unless it's set.
 fn webauthn() -> laravel::Result<Webauthn> {
-    let mfa = MfaConfig::current();
-    let config = laravel::config();
+    relying_party(&MfaConfig::current(), &laravel::config())
+}
+
+/// The relying party: `MFA_PASSKEY_RP_ID`, the origin's host unless it's set, for
+/// `MFA_PASSKEY_ORIGIN`, `APP_URL` unless it's set. Boot checks it.
+pub(crate) fn relying_party(mfa: &MfaConfig, config: &Config) -> laravel::Result<Webauthn> {
     let origin = mfa.passkey_origin.as_deref().unwrap_or(&config.app.url);
     let Ok(origin) = Url::parse(origin) else {
         return Err(Error::config(

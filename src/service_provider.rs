@@ -259,6 +259,8 @@ impl<U: HasMfa> ServiceProvider for MfaServiceProvider<U> {
         app.config().section::<MfaConfig>().check()?;
         self.check()?;
         shared_cache(app.config())?;
+        #[cfg(feature = "passkeys")]
+        crate::factors::passkeys::relying_party(app.config().section(), app.config())?;
         Ok(())
     }
 }
