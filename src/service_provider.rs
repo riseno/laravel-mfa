@@ -194,7 +194,8 @@ impl<U: HasMfa> MfaServiceProvider<U> {
             ("MfaServiceProvider::challenge_page", &self.challenge_page),
             ("MfaServiceProvider::setup_page", &self.setup_page),
         ] {
-            if !page.starts_with('/') || page.starts_with("//") {
+            // A browser reads `\` as `/`, so `/\evil.test` is another site too.
+            if !page.starts_with('/') || page.starts_with("//") || page.contains('\\') {
                 return Err(Error::config(
                     setting,
                     format!(
@@ -301,7 +302,12 @@ mod tests {
     #[test]
     fn boot_refuses_pages_that_arent_paths() {
         assert_eq!(MfaServiceProvider::<User>::new().check(), Ok(()));
-        for page in ["two-factor", "https://evil.test/mfa", "//evil.test/mfa"] {
+        for page in [
+            "two-factor",
+            "https://evil.test/mfa",
+            "//evil.test/mfa",
+            "/\\evil.test/mfa",
+        ] {
             let error = MfaServiceProvider::<User>::new()
                 .setup_page(page)
                 .check()
