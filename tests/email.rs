@@ -1,10 +1,11 @@
 //! Email codes: one passes once across servers, an expired or replaced one fails, and none is sent
-//! for the challenge before the factor is confirmed.
+//! for the challenge before the factor is confirmed. A code is mailed once its row commits.
 
 mod common;
 
 use common::{Cluster, User, application, cluster, cluster_with, error, user};
 use laravel::auth::Auth;
+use laravel::db;
 use laravel::http::Json;
 use laravel::mail;
 use laravel::testing::prelude::*;
@@ -144,4 +145,22 @@ async fn email_codes_not_yet_confirmed_send_no_challenge_code() {
         .assert_status(422);
     let confirmed = cluster.on(0, async || taylor.mfa().confirm(&enabled).await);
     assert_eq!(confirmed.await.unwrap(), Factor::Email);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_code_from_a_rolled_back_transaction_is_never_mailed() {
+    let cluster = cluster(1).await;
+    let taylor = cluster.on(0, async || user("Taylor").await).await;
+    let sent = cluster
+        .on(0, async || {
+            let mail = mail::fake();
+            let rolled_back = db::transaction(async |_| {
+                taylor.mfa().enable_email().await?;
+                Err::<(), _>(laravel::Error::msg("the rest of the form failed"))
+            });
+            assert!(rolled_back.await.is_err());
+            mail.sent::<EmailCodeMail>().len()
+        })
+        .await;
+    assert_eq!(sent, 0);
 }

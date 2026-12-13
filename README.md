@@ -222,9 +222,11 @@ pub async fn send_code(auth: Auth<User>) -> laravel::Result<Redirect> {
 }
 ```
 
-- A code is six digits, mailed as `EmailCodeMail` ("Your sign-in code is 123456") before the call
-  returns, and works for `MFA_EMAIL_CODE_MINUTES`, once. A new one replaces the last, so only the
-  newest works, and `send_email_code` sends `MFA_MAX_ATTEMPTS` a minute at most.
+- A code is six digits, mailed as `EmailCodeMail` ("Your sign-in code is 123456"), and works for
+  `MFA_EMAIL_CODE_MINUTES`, once. A new one replaces the last, so only the newest works, and
+  `send_email_code` sends `MFA_MAX_ATTEMPTS` a minute at most.
+- The mail goes in the background, so the request doesn't wait for the mail provider, and one that
+  fails is reported. Inside a transaction, it waits for the commit.
 - The challenge tries a six-digit code against the user's app, then their email code, so the form
   keeps its one field.
 - A user with no address gets `Invalid`, naming `mfa_email`.

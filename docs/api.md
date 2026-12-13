@@ -356,9 +356,9 @@ dispatched inside its transaction, so a listener hears them once it commits; `Ch
 | `FactorEnabledMail` | `factor` | "Two-factor sign-in was turned on" | `mfa::mail.factor-enabled` | `FactorEnabled`, with `.notify()` |
 | `RecoveryCodeUsedMail` | `left` | "A recovery code was used to sign in" | `mfa::mail.recovery-code-used` | `RecoveryCodeUsed`, with `.notify()` |
 
-Each goes to `mfa_email()`, and a user without one gets none. `EmailCodeMail` is sent in the
-request; the other two in the background, where a failure is reported rather than failing the
-sign-in. The plain-text bodies are generated from the views.
+Each goes to `mfa_email()`, and a user without one gets none. Each is sent in the background,
+once the change commits, where a failure is reported rather than failing the request. The
+plain-text bodies are generated from the views.
 
 ## Errors
 

@@ -133,12 +133,10 @@ async fn send<U: HasMfa>(mfa: &UserMfa<'_, U>) -> laravel::Result<()> {
             ["code_hash", "expires_at", "created_at"],
         )
         .await?;
-    mail::to(address)
-        .send(EmailCodeMail {
-            code,
-            minutes: config.email_code_minutes,
-        })
-        .await?;
+    mail::to(address).send_background(EmailCodeMail {
+        code,
+        minutes: config.email_code_minutes,
+    })?;
     testing::emailed(user_id);
     Ok(())
 }
