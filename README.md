@@ -261,7 +261,7 @@ pub async fn passkey_options(Authenticated(user): Authenticated<User>) -> larave
     Ok(Json(user.mfa().passkey_options().await?))
 }
 
-#[derive(serde::Deserialize)]
+#[laravel::input]
 pub struct NewPasskey {
     name: String,
     credential: Value,
@@ -286,6 +286,12 @@ pub async fn login(auth: Auth<User>, Json(credential): Json<Value>) -> laravel::
     Mfa::login(&auth, credential).await?;
     Ok(Redirect::intended(dashboard::show, ()))
 }
+# pub fn routes(route: &mut laravel::routing::Router) {
+#     route.get("/settings/two-factor/passkeys/options", passkey_options);
+#     route.post("/settings/two-factor/passkeys", add_passkey);
+#     route.post("/two-factor-challenge/passkey", challenge_passkey);
+#     route.post("/login/passkey", login);
+# }
 # }
 ```
 
