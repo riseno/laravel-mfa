@@ -10,9 +10,11 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use laravel::auth::{Authenticatable, RememberToken};
+use laravel::crypt::{Cipher, Encrypter};
 use laravel::db;
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::PasswordHash;
@@ -172,11 +174,19 @@ fn new_database() -> (String, Database) {
     }
 }
 
+/// One `APP_KEY` for every instance, as servers share theirs: what one digests or encrypts, the
+/// others read.
+static KEY: LazyLock<String> = LazyLock::new(|| Encrypter::generate_key(Cipher::Aes256Cbc));
+
 /// An instance's settings and the tests' own migrations, without the package's provider.
 pub fn application(url: &str) -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_envs([("DATABASE_URL", url), ("DB_MAX_CONNECTIONS", "4")])
+        .with_envs([
+            ("DATABASE_URL", url),
+            ("DB_MAX_CONNECTIONS", "4"),
+            ("APP_KEY", &KEY),
+        ])
         .with_migrations(migrations())
 }
 
