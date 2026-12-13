@@ -169,3 +169,50 @@ async fn boot_refuses_an_origin_or_relying_party_that_isnt_one() {
         assert!(error.contains(&format!(": {setting} is ")), "{error}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removing_the_last_passkey_while_adding_another_leaves_passkeys_on() {
+    let cluster = servers(2).await;
+    let taylor = cluster.on(0, async || user("Taylor").await).await;
+    register(&cluster, &taylor, &mut SoftPasskey::new(true)).await;
+    // Each round, one of the two starts a little later than the other, from the addition 3ms
+    // late to the removal 0.5ms late, so their statements meet at each step.
+    for offset in (-3000..500).step_by(5) {
+        let old = cluster
+            .on(0, async || taylor.mfa().passkeys().await.unwrap()[0].id)
+            .await;
+        let options = post(&cluster, 0, "/passkeys/options")
+            .acting_as(&taylor)
+            .await;
+        let made = SoftPasskey::new(true)
+            .do_registration(origin(), serde_json::from_value(options.json()).unwrap())
+            .unwrap();
+        let add = async {
+            wait(-offset).await;
+            post(&cluster, 1, "/passkeys")
+                .acting_as(&taylor)
+                .with_cookies_from(&options)
+                .json(&made)
+                .await
+        };
+        let remove = cluster.on(0, async || {
+            wait(offset).await;
+            taylor.mfa().remove_passkey(old).await.unwrap();
+        });
+        let (added, ()) = tokio::join!(add, remove);
+        added.assert_successful();
+        let factors = cluster
+            .on(0, async || taylor.mfa().factors().await.unwrap())
+            .await;
+        assert_eq!(factors, [Factor::Passkey], "offset {offset}µs");
+    }
+}
+
+/// Wait `micros` microseconds, or none when it's negative, closer than a timer would.
+async fn wait(micros: i64) {
+    let wait = std::time::Duration::from_micros(micros.max(0).unsigned_abs());
+    let start = std::time::Instant::now();
+    while start.elapsed() < wait {
+        tokio::task::yield_now().await;
+    }
+}

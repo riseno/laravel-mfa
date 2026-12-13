@@ -99,16 +99,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
             return Err(Error::PasskeyRejected.into());
         }
         // Of two first passkeys added at once, one adds the factor and tells the listeners.
-        let enabled = db::table("mfa_factors")
-            .insert_or_ignore(values! {
-                user_id: user_id,
-                factor: Factor::Passkey,
-                confirmed_at: now,
-                created_at: now,
-                updated_at: now,
-            })
-            .await?;
-        if enabled == 1 {
+        if turn_on(user_id).await? == 1 {
             FactorEnabled {
                 user_id,
                 factor: Factor::Passkey,
@@ -153,9 +144,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
         if mine.clone().filter(Passkey::id.eq(id)).delete().await? == 0 {
             return Ok(());
         }
-        // ponytail: a passkey added while the last is removed can be left without its factor
-        // row; lock the user's factor rows if that matters.
-        if mine.exists().await? {
+        if mine.clone().exists().await? {
             return Ok(());
         }
         let disabled = self
@@ -163,6 +152,11 @@ impl<U: HasMfa> UserMfa<'_, U> {
             .filter(MfaFactor::factor.eq(Factor::Passkey))
             .delete()
             .await?;
+        // A passkey added meanwhile found passkeys on and left them so: they go back on.
+        if mine.exists().await? {
+            turn_on(user_id).await?;
+            return Ok(());
+        }
         if disabled == 1 {
             FactorDisabled {
                 user_id,
@@ -334,6 +328,20 @@ impl Mfa {
         pass(&session, user_id).await?;
         Ok(user)
     }
+}
+
+/// Turn passkeys on for `user_id`, unless they are: the number of rows added.
+async fn turn_on(user_id: i64) -> laravel::Result<u64> {
+    let now = laravel::now().timestamp();
+    db::table("mfa_factors")
+        .insert_or_ignore(values! {
+            user_id: user_id,
+            factor: Factor::Passkey,
+            confirmed_at: now,
+            created_at: now,
+            updated_at: now,
+        })
+        .await
 }
 
 fn webauthn() -> laravel::Result<Webauthn> {
