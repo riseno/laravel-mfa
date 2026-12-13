@@ -18,7 +18,7 @@ pub use events::{
     ChallengeFailed, ChallengePassed, DeviceRemembered, FactorDisabled, FactorEnabled,
     RecoveryCodeUsed, RecoveryCodesGenerated,
 };
-pub use factors::{Factor, Mfa};
+pub use factors::{Factor, Mfa, totp::TotpSetup};
 pub use http::{PendingChallenge, RequireMfa, RequireStepUp};
 pub use models::*;
 pub use policy::Requirement;
