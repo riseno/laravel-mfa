@@ -456,8 +456,8 @@ laravel_mfa::testing::pass_challenge(&user) -> serde_json::Value // for .with_se
 
 - A TOTP or email code works once: spending it inserts `(user_id, factor, code)` into
   `mfa_used_codes`, whose unique index lets one server's insert in, and the others' change no
-  row. A TOTP code is spent as its time step, so a code seen at the edge of the window can't come
-  back.
+  row. A TOTP code is spent as its factor row and time step, so a code seen at the edge of the
+  window can't come back, and an app enabled again, a new row, passes its first code at once.
 - A recovery code is spent by `UPDATE .. SET used_at = now WHERE id = ? AND used_at IS NULL`, so
   of two servers that read it unused, one changes the row. A factor is confirmed the same way, so
   `FactorEnabled` goes out once.

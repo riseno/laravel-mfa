@@ -118,7 +118,8 @@ impl<U: HasMfa> UserMfa<'_, U> {
 }
 
 /// Whether `code` is `factor`'s code at a time step within `MFA_TOTP_WINDOW` of now, spending
-/// the step with `UsedCode::spend(factor.user_id, Factor::Totp, &step)` so it passes once.
+/// the row's step, as `"{factor.id}:{step}"`, so it passes once: a re-enabled app is a new row,
+/// whose codes pass in the step the old one's last code was spent.
 pub(crate) async fn verify(factor: &MfaFactor, code: &str) -> laravel::Result<bool> {
     let Some(secret) = &factor.secret else {
         return Ok(false);
@@ -134,7 +135,8 @@ pub(crate) async fn verify(factor: &MfaFactor, code: &str) -> laravel::Result<bo
     let Some(step) = totp.check(&code, now.as_second().cast_unsigned()) else {
         return Ok(false);
     };
-    if !UsedCode::spend(factor.user_id, Factor::Totp, &step.to_string()).await? {
+    let spent = format!("{}:{step}", factor.id);
+    if !UsedCode::spend(factor.user_id, Factor::Totp, &spent).await? {
         return Ok(false);
     }
     MfaFactor::query()

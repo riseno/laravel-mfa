@@ -14,7 +14,8 @@ item.
 - `HasMfa` on the user model, with `user.mfa()` (or `Mfa::for_(&user)`) for one user's factors:
   `enabled`, `factors`, `confirm` and `disable`.
 - Authenticator apps: `enable_totp` with the secret, the `otpauth://` URL and `qr_svg()`, a
-  window of `MFA_TOTP_WINDOW` steps, and each code good once.
+  window of `MFA_TOTP_WINDOW` steps, and each code good once for that app, so an app enabled
+  again passes its first code at once.
 - Ten recovery codes of `XXXXX-XXXXX`, kept as HMACs and shown once, with `RecoveryCodeUsed` and
   how many are left.
 - Email codes: `enable_email` and `Mfa::send_email_code`, six digits that work for

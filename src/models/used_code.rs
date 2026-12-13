@@ -4,8 +4,8 @@ use laravel::time::Timestamp;
 
 use crate::Factor;
 
-/// A TOTP time step or an email code's digest that passed, kept so it can't pass again. Its unique
-/// index on `(user_id, factor, code)` lets one server's insert in.
+/// A TOTP factor's time step or an email code's digest that passed, kept so it can't pass again.
+/// Its unique index on `(user_id, factor, code)` lets one server's insert in.
 ///
 /// ```no_run
 /// use laravel_mfa::{Factor, UsedCode};
@@ -23,7 +23,7 @@ pub struct UsedCode {
     pub id: i64,
     pub user_id: i64,
     pub factor: Factor,
-    /// The TOTP time step, or the email code's digest.
+    /// The TOTP factor's row and time step, as `"{factor_id}:{step}"`, or the email code's digest.
     pub code: String,
     pub used_at: Timestamp,
 }
@@ -36,8 +36,8 @@ impl UsedCode {
     /// use laravel_mfa::{Factor, UsedCode};
     ///
     /// # async fn example() -> laravel::Result<()> {
-    /// assert!(UsedCode::spend(1, Factor::Totp, "59000001").await?);
-    /// assert!(!UsedCode::spend(1, Factor::Totp, "59000001").await?);
+    /// assert!(UsedCode::spend(1, Factor::Totp, "7:59000001").await?);
+    /// assert!(!UsedCode::spend(1, Factor::Totp, "7:59000001").await?);
     /// # Ok(()) }
     /// ```
     pub async fn spend(user_id: i64, factor: Factor, code: &str) -> laravel::Result<bool> {

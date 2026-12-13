@@ -107,3 +107,25 @@ async fn the_secret_works_after_a_key_rotation() {
     let code = code_at(&secret, LATER);
     assert_eq!(challenge(&cluster.apps[1], &taylor, &code).await, "Totp");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_secret_confirms_in_the_step_the_old_one_was_spent() {
+    let cluster = servers(2).await;
+    let (taylor, _) = enrolled(&cluster, CONFIRMED).await;
+    let new = cluster
+        .on(0, async || {
+            taylor.mfa().disable(Factor::Totp).await.unwrap();
+            taylor.mfa().enable_totp().await.unwrap().secret
+        })
+        .await;
+
+    let code = code_at(&new, CONFIRMED);
+    let confirmed = cluster
+        .on(1, async || taylor.mfa().confirm(&code).await)
+        .await;
+    assert_eq!(confirmed.unwrap(), Factor::Totp);
+    assert_eq!(
+        challenge(&cluster.apps[0], &taylor, &code).await,
+        "invalid_code"
+    );
+}
