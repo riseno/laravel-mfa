@@ -55,13 +55,13 @@ fn with_challenge(app: ApplicationBuilder) -> ApplicationBuilder {
 
 #[derive(Deserialize, Validate)]
 #[validate(authenticated)]
-struct Form {
+pub struct Form {
     #[validate(required)]
     code: String,
 }
 
 /// The factor the code passed for, such as `Totp`, or the error's code, such as `invalid_code`.
-async fn challenge_route(auth: Auth<User>, Valid(form): Valid<Form>) -> String {
+pub async fn challenge_route(auth: Auth<User>, Valid(form): Valid<Form>) -> String {
     match Mfa::challenge(&auth, &form.code).await {
         Ok(factor) => format!("{factor:?}"),
         Err(error) => common::error(&error).code().to_owned(),

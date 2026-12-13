@@ -96,6 +96,7 @@ async fn the_fake_refuses_to_run_in_production() {
     let cluster = cluster_with(1, |url, _| {
         application(url)
             .with_env("APP_ENV", "production")
+            .with_env("CACHE_STORE", "database")
             .with_providers(|providers| {
                 providers.add(MfaServiceProvider::<User>::new());
             })

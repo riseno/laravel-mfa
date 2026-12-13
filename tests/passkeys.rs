@@ -6,37 +6,17 @@
 #![cfg(feature = "passkeys")]
 
 mod common;
+mod passkey;
 
 use common::{Cluster, User, application, cluster_with, user};
 use laravel::auth::Auth;
 use laravel::http::Json;
-use laravel::model::Users;
 use laravel::testing::prelude::*;
-use laravel::testing::{TestRequest, TestResponse};
 use laravel_mfa::{Factor, HasMfa, Mfa, MfaServiceProvider, RequireMfa};
+use passkey::{answer, origin, post, register, with_passkeys};
 use serde_json::{Value, json};
 use webauthn_authenticator_rs::prelude::*;
 use webauthn_authenticator_rs::softpasskey::SoftPasskey;
-
-async fn passkey_options(auth: Auth<User>) -> laravel::Result<Json<Value>> {
-    let user = auth.user().await?.expect("signed in");
-    Ok(Json(user.mfa().passkey_options().await?))
-}
-
-async fn add_passkey(auth: Auth<User>, Json(credential): Json<Value>) -> laravel::Result<()> {
-    let user = auth.user().await?.expect("signed in");
-    user.mfa().add_passkey("MacBook", credential).await?;
-    Ok(())
-}
-
-async fn challenge_options(auth: Auth<User>) -> laravel::Result<Json<Value>> {
-    Ok(Json(Mfa::challenge_options(&auth).await?))
-}
-
-async fn challenge(auth: Auth<User>, Json(credential): Json<Value>) -> laravel::Result<()> {
-    Mfa::challenge_passkey(&auth, credential).await?;
-    Ok(())
-}
 
 async fn login_options() -> laravel::Result<Json<Value>> {
     Ok(Json(Mfa::login_options().await?))
@@ -51,23 +31,15 @@ async fn dashboard() -> &'static str {
     "Dashboard"
 }
 
-/// `n` servers with cookie sessions and the routes an app would have.
+/// `n` servers with the passkey routes, passwordless sign-in and a page behind `RequireMfa`.
 async fn servers(n: usize) -> Cluster {
     cluster_with(n, |url, _| {
-        application(url)
-            .with_env("SESSION_DRIVER", "cookie")
-            .with_auth(|auth, _| {
-                auth.session::<Users<User>>();
-            })
+        with_passkeys(application(url))
             .with_providers(|providers| {
                 providers.add(MfaServiceProvider::<User>::new());
             })
             .with_routing(|routing, _| {
                 routing.web(|route| {
-                    route.post("/passkeys/options", passkey_options);
-                    route.post("/passkeys", add_passkey);
-                    route.post("/challenge/options", challenge_options);
-                    route.post("/challenge", challenge);
                     route.post("/login/options", login_options);
                     route.post("/login", login);
                     route.get("/dashboard", dashboard).middleware(RequireMfa);
@@ -75,50 +47,6 @@ async fn servers(n: usize) -> Cluster {
             })
     })
     .await
-}
-
-fn post(cluster: &Cluster, i: usize, uri: &str) -> TestRequest {
-    cluster.apps[i % cluster.apps.len()]
-        .post(uri)
-        .header("Sec-Fetch-Site", "same-origin")
-}
-
-fn origin() -> Url {
-    Url::parse("http://localhost").unwrap()
-}
-
-/// Add a passkey on `key` for `taylor`, from options made on another server, and return the
-/// options and the credential, as JSON.
-async fn register(cluster: &Cluster, taylor: &User, key: &mut SoftPasskey) -> (Value, Value) {
-    let options = post(cluster, 0, "/passkeys/options")
-        .acting_as(taylor)
-        .await;
-    let made = key
-        .do_registration(origin(), serde_json::from_value(options.json()).unwrap())
-        .unwrap();
-    post(cluster, 1, "/passkeys")
-        .acting_as(taylor)
-        .with_cookies_from(&options)
-        .json(&made)
-        .await
-        .assert_successful();
-    (options.json(), serde_json::to_value(made).unwrap())
-}
-
-/// `key`'s answer to the challenge options made on server `i`, and the response with them.
-async fn answer(
-    cluster: &Cluster,
-    i: usize,
-    taylor: &User,
-    key: &mut SoftPasskey,
-) -> (TestResponse, PublicKeyCredential) {
-    let options = post(cluster, i, "/challenge/options")
-        .acting_as(taylor)
-        .await;
-    let answer = key
-        .do_authentication(origin(), serde_json::from_value(options.json()).unwrap())
-        .unwrap();
-    (options, answer)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -133,7 +61,7 @@ async fn a_passkey_passes_the_challenge_once_across_ten_servers() {
     let (options, credential) = answer(&cluster, 2, &taylor, &mut key).await;
     let responses = cluster
         .race(20, |i| {
-            let request = post(&cluster, i, "/challenge")
+            let request = post(&cluster, i, "/challenge/passkey")
                 .acting_as(&taylor)
                 .with_cookies_from(&options)
                 .json(&credential);
@@ -155,13 +83,13 @@ async fn a_passkey_passes_the_challenge_once_across_ten_servers() {
     // A clone answers two challenges; the newer counter lands first, so the older is a replay.
     let (older_options, older) = answer(&cluster, 4, &taylor, &mut key).await;
     let (newer_options, newer) = answer(&cluster, 5, &taylor, &mut key).await;
-    post(&cluster, 6, "/challenge")
+    post(&cluster, 6, "/challenge/passkey")
         .acting_as(&taylor)
         .with_cookies_from(&newer_options)
         .json(&newer)
         .await
         .assert_successful();
-    post(&cluster, 7, "/challenge")
+    post(&cluster, 7, "/challenge/passkey")
         .acting_as(&taylor)
         .with_cookies_from(&older_options)
         .json(&older)

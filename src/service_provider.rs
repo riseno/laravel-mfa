@@ -3,6 +3,7 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
 
+use laravel::config::cache::StoreConfig;
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
@@ -40,7 +41,8 @@ pub(crate) struct Settings {
 /// Registers MFA for the user model `U`: the `mfa_*` migrations, who must have it, and the pages
 /// `RequireMfa` sends a user to. A browser that a refusal stops goes to the page that gets it
 /// through, and a request that expects JSON gets the refusal. Booting fails, with an error that
-/// names what to fix, for settings out of range and for pages that aren't paths.
+/// names what to fix, for settings out of range, for pages that aren't paths, and in production
+/// for the `memory` cache store. It schedules `mfa:prune` daily.
 ///
 /// ```no_run
 /// use laravel::Application;
@@ -250,13 +252,32 @@ impl<U: HasMfa> ServiceProvider for MfaServiceProvider<U> {
                 }
                 Some(Redirect::to(page.clone()).into_response())
             });
+        crate::console::register(app);
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
         app.config().section::<MfaConfig>().check()?;
         self.check()?;
+        shared_cache(app.config())?;
         Ok(())
     }
+}
+
+/// The error for the `memory` cache store in production: each server keeps one to itself, and
+/// the attempt limits are in the cache, so they'd hold only per server.
+fn shared_cache(config: &Config) -> Result<(), Error> {
+    let store = &config.cache.default;
+    if config.app.env.is_production()
+        && matches!(config.cache.stores.get(store), Some(StoreConfig::Memory))
+    {
+        return Err(Error::config(
+            "CACHE_STORE",
+            format!(
+                "is {store:?}, a store each server keeps to itself: give a store the servers share, such as \"redis\" or \"database\""
+            ),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -288,5 +309,25 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn boot_refuses_the_memory_cache_store_in_production() {
+        use laravel::config::app::Environment;
+
+        let mut config = Config::default();
+        assert_eq!(config.cache.default, "memory");
+        for env in [Environment::Local, Environment::Testing] {
+            config.app.env = env;
+            assert_eq!(shared_cache(&config), Ok(()));
+        }
+        config.app.env = Environment::Production;
+        let error = shared_cache(&config).unwrap_err().to_string();
+        assert!(
+            error.starts_with("CACHE_STORE is \"memory\"") && error.contains("\"redis\""),
+            "{error}"
+        );
+        config.cache.default = "database".into();
+        assert_eq!(shared_cache(&config), Ok(()));
     }
 }
