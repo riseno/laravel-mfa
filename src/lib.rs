@@ -21,7 +21,7 @@ pub use events::{
 pub use factors::{Factor, Mfa, totp::TotpSetup};
 pub use http::{PendingChallenge, RequireMfa, RequireStepUp};
 pub use models::*;
-pub use notifications::EmailCodeMail;
+pub use notifications::{EmailCodeMail, FactorEnabledMail, RecoveryCodeUsedMail};
 pub use policy::Requirement;
 pub use service_provider::MfaServiceProvider;
 
@@ -30,7 +30,7 @@ pub mod prelude {
     #[cfg(feature = "passkeys")]
     pub use crate::Passkey;
     pub use crate::{
-        EmailCodeMail, Error, Factor, HasMfa, Mfa, MfaError, MfaServiceProvider, RememberedDevice,
-        RequireMfa, RequireStepUp, Requirement, TotpSetup,
+        EmailCodeMail, Error, Factor, FactorEnabledMail, HasMfa, Mfa, MfaError, MfaServiceProvider,
+        RecoveryCodeUsedMail, RememberedDevice, RequireMfa, RequireStepUp, Requirement, TotpSetup,
     };
 }

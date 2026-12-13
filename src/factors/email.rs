@@ -10,6 +10,7 @@ use laravel::time::ToSpan;
 use super::crypto;
 use crate::{
     EmailCode, EmailCodeMail, Error, Factor, HasMfa, Mfa, MfaConfig, MfaFactor, UsedCode, UserMfa,
+    testing,
 };
 
 impl<U: HasMfa> UserMfa<'_, U> {
@@ -140,6 +141,7 @@ async fn send<U: HasMfa>(mfa: &UserMfa<'_, U>) -> laravel::Result<()> {
             minutes: config.email_code_minutes,
         })
         .await?;
+    testing::emailed(user_id);
     Ok(())
 }
 

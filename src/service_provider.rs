@@ -9,7 +9,7 @@ use laravel::foundation::ServiceProvider;
 use laravel::http::{IntoResponse, Json, Redirect, Request};
 
 use crate::policy::MfaUser;
-use crate::{Error, HasMfa, MfaConfig, Requirement};
+use crate::{Error, HasMfa, MfaConfig, Requirement, notifications, testing};
 
 laravel::db::migrations!(pub(crate) fn migrations = "database/migrations");
 
@@ -64,6 +64,7 @@ pub struct MfaServiceProvider<U> {
     requirement: Requirement,
     challenge_page: String,
     setup_page: String,
+    notify: bool,
     user: PhantomData<fn() -> U>,
 }
 
@@ -73,6 +74,7 @@ impl<U> Clone for MfaServiceProvider<U> {
             requirement: self.requirement.clone(),
             challenge_page: self.challenge_page.clone(),
             setup_page: self.setup_page.clone(),
+            notify: self.notify,
             user: PhantomData,
         }
     }
@@ -85,6 +87,7 @@ impl<U> fmt::Debug for MfaServiceProvider<U> {
             .field("requirement", &self.requirement)
             .field("challenge_page", &self.challenge_page)
             .field("setup_page", &self.setup_page)
+            .field("notify", &self.notify)
             .finish_non_exhaustive()
     }
 }
@@ -95,6 +98,7 @@ impl<U: HasMfa> Default for MfaServiceProvider<U> {
             requirement: Requirement::None,
             challenge_page: "/two-factor-challenge".to_owned(),
             setup_page: "/settings/two-factor".to_owned(),
+            notify: false,
             user: PhantomData,
         }
     }
@@ -164,6 +168,24 @@ impl<U: HasMfa> MfaServiceProvider<U> {
         self
     }
 
+    /// Mail the user when a factor is turned on, with [`FactorEnabledMail`](crate::FactorEnabledMail),
+    /// and when one of their recovery codes is used, with
+    /// [`RecoveryCodeUsedMail`](crate::RecoveryCodeUsedMail), at `mfa_email()`. The mails go in the
+    /// background once the change commits, and a failure to send is reported, not returned.
+    ///
+    /// ```no_run
+    /// # #[laravel::model::model]
+    /// # #[derive(laravel::auth::Authenticatable)]
+    /// # pub struct User { pub id: u64, #[serde(skip)] pub password: laravel::hash::PasswordHash, #[serde(skip)] pub remember_token: Option<laravel::auth::RememberToken> }
+    /// # impl laravel_mfa::HasMfa for User {}
+    /// let provider = laravel_mfa::MfaServiceProvider::<User>::new().notify();
+    /// ```
+    #[must_use]
+    pub fn notify(mut self) -> Self {
+        self.notify = true;
+        self
+    }
+
     /// The error that names the page that isn't a path, if any.
     fn check(&self) -> Result<(), Error> {
         for (setting, page) in [
@@ -196,6 +218,13 @@ impl<U: HasMfa> ServiceProvider for MfaServiceProvider<U> {
             users: users::<U>,
             requirement: self.requirement.clone(),
         });
+        app.instance(testing::Fakes::default());
+        app.events().listen(testing::passed);
+        if self.notify {
+            app.events()
+                .listen(notifications::factor_enabled::<U>)
+                .listen(notifications::recovery_code_used::<U>);
+        }
         let (challenge_page, setup_page) = (self.challenge_page.clone(), self.setup_page.clone());
         // A browser goes to the page that gets it through, with a `GET`'s page kept for
         // `Redirect::intended`. A JSON client is told what the refusal is in plain words, and the
