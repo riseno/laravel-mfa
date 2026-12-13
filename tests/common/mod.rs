@@ -172,11 +172,18 @@ fn new_database() -> (String, Database) {
     }
 }
 
+/// The key every instance encrypts with, as servers behind one load balancer share theirs.
+pub const APP_KEY: &str = "base64:YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=";
+
 /// An instance's settings and the tests' own migrations, without the package's provider.
 pub fn application(url: &str) -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_envs([("DATABASE_URL", url), ("DB_MAX_CONNECTIONS", "4")])
+        .with_envs([
+            ("DATABASE_URL", url),
+            ("DB_MAX_CONNECTIONS", "4"),
+            ("APP_KEY", APP_KEY),
+        ])
         .with_migrations(migrations())
 }
 
