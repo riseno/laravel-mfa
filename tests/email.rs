@@ -1,4 +1,5 @@
-//! Email codes: one passes once across servers, and an expired or replaced one fails.
+//! Email codes: one passes once across servers, an expired or replaced one fails, and none is sent
+//! for the challenge before the factor is confirmed.
 
 mod common;
 
@@ -123,4 +124,24 @@ async fn an_expired_code_and_a_replaced_code_fail() {
     );
     let fresh = send().await;
     assert_eq!(confirm(&fresh).await.unwrap(), Factor::Email);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn email_codes_not_yet_confirmed_send_no_challenge_code() {
+    let cluster = servers(1).await;
+    let taylor = cluster.on(0, async || user("Taylor").await).await;
+    let enabled = mailed(&cluster, 0, async || {
+        taylor.mfa().enable_email().await.unwrap();
+    })
+    .await;
+
+    cluster
+        .app()
+        .post("/email-code")
+        .acting_as(&taylor)
+        .header("Sec-Fetch-Site", "same-origin")
+        .await
+        .assert_status(422);
+    let confirmed = cluster.on(0, async || taylor.mfa().confirm(&enabled).await);
+    assert_eq!(confirmed.await.unwrap(), Factor::Email);
 }

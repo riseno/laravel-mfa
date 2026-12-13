@@ -74,9 +74,7 @@ impl Mfa {
         let Some(user) = auth.user().await? else {
             return Err(laravel_http::auth::unauthenticated());
         };
-        if !user
-            .mfa()
-            .rows()
+        if !MfaFactor::confirmed(user.mfa().id())
             .filter(MfaFactor::factor.eq(Factor::Email))
             .exists()
             .await?

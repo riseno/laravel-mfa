@@ -246,7 +246,7 @@ Mfa::send_email_code(&Auth<U>) -> ()           // a new code, replacing the last
 - Both mail at most `MFA_MAX_ATTEMPTS` codes a minute, counted apart from wrong codes, then fail
   with `TooManyAttempts`. `enable_email` fails with `AlreadyEnabled` when email codes are on and
   `Invalid` for a user without an address; `send_email_code` with `401` for a guest and
-  `NotEnabled` for a user without an email factor.
+  `NotEnabled` for a user whose email codes aren't confirmed.
 
 ## Passkeys
 
