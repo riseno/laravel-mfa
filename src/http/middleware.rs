@@ -1,6 +1,6 @@
 use laravel::http::{Middleware, Next, Request, Response};
 
-use super::challenge::{self, PASSED, Passed};
+use super::challenge;
 use crate::service_provider::Settings;
 use crate::{Error, MfaConfig, MfaFactor, policy};
 
@@ -56,27 +56,36 @@ pub struct RequireStepUp;
 
 impl Middleware for RequireMfa {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        gate(&request, false).await?;
-        Ok(next.run(request).await)
+        guard(request, next, false).await
     }
 }
 
 impl Middleware for RequireStepUp {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        gate(&request, true).await?;
-        Ok(next.run(request).await)
+        guard(request, next, true).await
     }
 }
 
-/// `Ok` when `request` may go on, or the refusal the provider's renderer turns into a redirect,
-/// or a `403` for JSON.
-async fn gate(request: &Request, step_up: bool) -> laravel::Result<()> {
+/// `request`'s response once [`gate`] lets it through, with the cookie of a device the challenge
+/// just remembered.
+async fn guard(request: Request, next: Next, step_up: bool) -> laravel::Result<Response> {
+    let user_id = gate(&request, step_up).await?;
+    let device = policy::devices::store(&request, user_id).await?;
+    let response = next.run(request).await;
+    Ok(match device {
+        Some(cookie) => response.with_cookie(cookie),
+        None => response,
+    })
+}
+
+/// The user's key when `request` may go on, or the refusal the provider's renderer turns into a
+/// redirect, or a `403` for JSON.
+async fn gate(request: &Request, step_up: bool) -> laravel::Result<i64> {
     let settings = laravel::resolve::<Settings>().await?;
     let Some(user) = (settings.users)(request).await? else {
         return Err(laravel_http::auth::unauthenticated());
     };
-    let session = request.session()?;
-    let passed = challenge::passed(session, user.id);
+    let passed = challenge::passed(request.session()?, user.id);
     if step_up {
         let window = MfaConfig::current().step_up_minutes * 60;
         let now = laravel::now().timestamp().as_second();
@@ -84,10 +93,10 @@ async fn gate(request: &Request, step_up: bool) -> laravel::Result<()> {
             .and_then(|passed| passed.at)
             .is_some_and(|at| now - at <= window)
         {
-            return Ok(());
+            return Ok(user.id);
         }
     } else if passed.is_some() {
-        return Ok(());
+        return Ok(user.id);
     }
     let enabled = MfaFactor::confirmed(user.id).exists().await?;
     if step_up {
@@ -102,17 +111,10 @@ async fn gate(request: &Request, step_up: bool) -> laravel::Result<()> {
         if !policy::devices::recognizes(request, user.id).await? {
             return Err(Error::ChallengeRequired.into());
         }
-        session.put(
-            PASSED,
-            Passed {
-                user_id: user.id,
-                at: None,
-            },
-        );
-        return Ok(());
+        return Ok(user.id);
     }
     if policy::must_enroll(&settings.requirement, &user).await? {
         return Err(Error::EnrollmentRequired.into());
     }
-    Ok(())
+    Ok(user.id)
 }

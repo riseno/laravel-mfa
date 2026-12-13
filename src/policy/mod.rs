@@ -2,6 +2,10 @@
 
 pub(crate) mod devices;
 
+use laravel::db::{self, values};
+
+use crate::{MfaConfig, MfaRequirement};
+
 /// Who must have MFA: `RequireMfa` sends a user it applies to, who has no factor, to the setup
 /// page. Nobody, unless it's set.
 ///
@@ -53,19 +57,28 @@ impl Requirement {
         Self::Roles(roles.into_iter().map(Into::into).collect())
     }
 
-    /// Whether it applies to `user` in this request.
-    fn applies(&self, user: &MfaUser) -> laravel::Result<bool> {
+    /// The organization whose rule applies to `user` in this request, `0` for a rule outside
+    /// organizations, or `None` when it doesn't apply.
+    fn applies(&self, user: &MfaUser) -> laravel::Result<Option<i64>> {
         Ok(match self {
-            Self::None => false,
-            Self::Everyone => true,
-            Self::Roles(roles) => user.roles.iter().any(|role| roles.contains(role)),
+            Self::None => None,
+            Self::Everyone => Some(0),
+            Self::Roles(roles) => user
+                .roles
+                .iter()
+                .any(|role| roles.contains(role))
+                .then_some(0),
             #[cfg(feature = "organization")]
             Self::Organizations => {
                 use laravel_organization::{HasSettings as _, Organization};
 
                 match Organization::current() {
-                    Some(organization) => organization.settings().get_or("mfa.required", false)?,
-                    None => false,
+                    Some(organization)
+                        if organization.settings().get_or("mfa.required", false)? =>
+                    {
+                        Some(organization.id)
+                    }
+                    _ => None,
                 }
             }
         })
@@ -79,12 +92,41 @@ pub(crate) struct MfaUser {
     pub(crate) roles: Vec<String>,
 }
 
-/// Whether `user`, who has no factor, must enroll before going on.
+/// Whether `user`, who has no factor, must enroll before going on: once the requirement has
+/// applied to them for `MFA_GRACE_DAYS`.
 pub(crate) async fn must_enroll(
     requirement: &Requirement,
     user: &MfaUser,
 ) -> laravel::Result<bool> {
-    // ponytail: no grace yet, so the requirement holds from the first request; step 4 starts
-    // MFA_GRACE_DAYS in `mfa_requirements`.
-    requirement.applies(user)
+    let Some(organization_id) = requirement.applies(user)? else {
+        return Ok(false);
+    };
+    let required_at = || {
+        MfaRequirement::query()
+            .filter(
+                MfaRequirement::user_id.eq(user.id)
+                    & MfaRequirement::organization_id.eq(organization_id),
+            )
+            .value(MfaRequirement::required_at)
+    };
+    let now = laravel::now().timestamp();
+    let required_at = match required_at().await? {
+        Some(at) => at,
+        None => {
+            // Of the servers that see the user first, one inserts the row, and every one reads
+            // its time, so the grace starts once.
+            db::table("mfa_requirements")
+                .insert_or_ignore(values! {
+                    user_id: user.id,
+                    organization_id: organization_id,
+                    required_at: now,
+                    created_at: now,
+                    updated_at: now,
+                })
+                .await?;
+            required_at().await?.unwrap_or(now)
+        }
+    };
+    let grace = MfaConfig::current().grace_days * 86_400;
+    Ok(now.as_second() >= required_at.as_second() + grace)
 }
