@@ -231,7 +231,7 @@ pub async fn send_code(auth: Auth<User>) -> laravel::Result<Redirect> {
 
 - A code is six digits, mailed as `EmailCodeMail` ("Your sign-in code is 123456"), and works for
   `MFA_EMAIL_CODE_MINUTES`, once. A new one replaces the last, so only the newest works, and
-  `send_email_code` sends `MFA_MAX_ATTEMPTS` a minute at most.
+  `enable_email` and `send_email_code` share one count of `MFA_MAX_ATTEMPTS` mails a minute.
 - The mail goes in the background, so the request doesn't wait for the mail provider, and one that
   fails is reported. Inside a transaction, it waits for the commit.
 - The challenge tries a six-digit code against the user's app, then their email code, so the form
@@ -462,8 +462,10 @@ acme.settings_mut().set("mfa.required", true).await?;
 # }
 ```
 
-- `Requirement::Organizations` applies to a user in an organization whose `mfa.required` setting is
-  `true`, and to nobody outside one. [laravel-organization's README](https://github.com/riseno/laravel-organization)
+- `Requirement::Organizations` applies to the members of an organization whose `mfa.required`
+  setting is `true`, in a request where it's the current organization, and to nobody else. A
+  request without `IdentifyOrganization` has no current organization, so put it before `RequireMfa`
+  on every group `RequireMfa` should hold for the members. [laravel-organization's README](https://github.com/riseno/laravel-organization)
   says how to set it up; `ORGANIZATION_PROJECTS=false` turns its projects off if you don't use them.
 - The grace is per user and organization: joining a second organization that requires it starts
   another.
@@ -548,7 +550,7 @@ use laravel_mfa::testing;
 # impl HasMfa for User {}
 
 # async fn example(app: laravel::Application, user: User) {
-let mfa = app.scope(async || testing::fake()).await; // every factor takes "000000"
+let mfa = testing::fake(); // every factor takes "000000"
 app.post("/two-factor-challenge")
     .acting_as(&user)
     .json(serde_json::json!({ "code": "000000" }))
@@ -566,14 +568,50 @@ app.get("/dashboard")
 ```
 
 - `fake()` makes every factor take `"000000"`, at the challenge and when confirming, in the app it's
-  called in. The real codes still work and the mails are still sent, so `laravel::mail::fake()`
-  sees them. It refuses to run where `APP_ENV` is production.
+  called in: a `#[laravel::test]` test's. Outside one, call it in the app with
+  `app.scope(async || testing::fake()).await`. The real codes still work and the mails are still
+  sent, so `laravel::mail::fake()` sees them. It refuses to run where `APP_ENV` is production.
 - `assert_challenge_passed(&user)` sees the user pass the challenge, with any code, and
   `assert_email_code_sent(&user)` a code mailed to them. The first listens for `ChallengePassed`,
   so under `laravel::event::fake()` assert the event instead.
 - `pass_challenge(&user)` is a session through the second step, for `.with_session(..)`.
 - The package reads `laravel::now()`, so `app.travel(..)` moves the grace, the step-up window and
   the codes' expiry.
+
+A test answers passkey options with the software passkey of
+[webauthn-authenticator-rs](https://crates.io/crates/webauthn-authenticator-rs), as the package's
+own tests do. Adding one and the second step take its answers as they are. Passwordless sign-in
+takes two patches, as it keeps no discoverable credentials and returns no user handle:
+
+```toml
+[dev-dependencies]
+webauthn-authenticator-rs = { version = "0.6", features = ["softpasskey"] }
+```
+
+```rust,no_run
+use serde_json::{Value, json};
+use webauthn_authenticator_rs::WebauthnAuthenticator;
+use webauthn_authenticator_rs::prelude::Url;
+use webauthn_authenticator_rs::softpasskey::SoftPasskey;
+
+# fn example(registration: Value, login: Value) {
+let origin = Url::parse("http://localhost").unwrap(); // MFA_PASSKEY_ORIGIN, APP_URL unless set
+let mut key = SoftPasskey::new(true); // true: it says it verified the user, as Mfa::login asks
+let made = key
+    .do_registration(origin.clone(), serde_json::from_value(registration.clone()).unwrap())
+    .unwrap();
+// post `made` to add_passkey
+
+// Passwordless: name the credential in Mfa::login_options()'s JSON
+let mut options = login;
+options["publicKey"]["allowCredentials"] = json!([{ "type": "public-key", "id": made.id }]);
+let answer = key.do_authentication(origin, serde_json::from_value(options).unwrap()).unwrap();
+// and give the answer the user handle from passkey_options()'s JSON
+let mut answer = serde_json::to_value(answer).unwrap();
+answer["response"]["userHandle"] = registration["publicKey"]["user"]["id"].clone();
+// post `answer` to the login route
+# }
+```
 
 ## Not supported yet
 

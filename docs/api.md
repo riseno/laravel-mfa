@@ -195,7 +195,9 @@ routes an app writes, as the README's are, and what each handler calls.
 | `POST /settings/two-factor/confirm` | as above | `confirm(code)`, then `generate_recovery_codes()` |
 | `POST /settings/two-factor/recovery-codes` | as above | `generate_recovery_codes()` |
 | `GET`, `POST /settings/two-factor/passkeys` | as above | `passkey_options()`, then `add_passkey(name, credential)` |
-| `DELETE /settings/two-factor/{factor}` | as above | `disable(factor)`, `remove_passkey(id)`, `forget_device(id)` |
+| `DELETE /settings/two-factor/factors/{factor}` | as above | `disable(factor)` |
+| `DELETE /settings/two-factor/passkeys/{id}` | as above | `remove_passkey(id)` |
+| `DELETE /settings/two-factor/devices/{id}` | as above | `forget_device(id)` |
 | `GET`, `POST /login/passkey` | none | `Mfa::login_options()`, then `Mfa::login(&auth, credential)` |
 | Everything else | `Authenticate`, `RequireMfa` | The app |
 
@@ -247,9 +249,9 @@ Mfa::send_email_code(&Auth<U>) -> ()           // a new code, replacing the last
 
 - A code is six digits, mailed as `EmailCodeMail` to `mfa_email()`, kept as an HMAC, and works for
   `MFA_EMAIL_CODE_MINUTES`, once. Sending one replaces the last, so only the newest works.
-- Both mail at most `MFA_MAX_ATTEMPTS` codes a minute, counted apart from wrong codes, then fail
-  with `TooManyAttempts`. `enable_email` fails with `AlreadyEnabled` when email codes are on and
-  `Invalid` for a user without an address; `send_email_code` with `401` for a guest and
+- The two share one count of `MFA_MAX_ATTEMPTS` mails a minute, kept apart from wrong codes', and
+  past it fail with `TooManyAttempts`. `enable_email` fails with `AlreadyEnabled` when email codes
+  are on and `Invalid` for a user without an address; `send_email_code` with `401` for a guest and
   `NotEnabled` for a user whose email codes aren't confirmed.
 
 ## Passkeys
@@ -451,9 +453,16 @@ laravel_mfa::testing::pass_challenge(&user) -> serde_json::Value // for .with_se
   mails are still sent, so `mail::fake()` sees them.
 - `assert_challenge_passed` counts `ChallengePassed` events, so `event::fake()`, which holds them,
   hides them from it.
-- `fake()` panics outside an application with the provider, and in production.
+- `fake()` panics outside an application with the provider, and in production. A
+  `#[laravel::test]` test runs in its application; outside one, call
+  `app.scope(async || testing::fake()).await`.
 - `pass_challenge(&user)` is a session already through the second step:
   `app.get("/dashboard").acting_as(&user).with_session(testing::pass_challenge(&user))`.
+- Passkeys: webauthn-authenticator-rs 0.6's `SoftPasskey::new(true)`, feature `softpasskey`, answers
+  `passkey_options()` and `Mfa::challenge_options(&auth)` as they are. For `Mfa::login_options()`,
+  set `publicKey.allowCredentials` to `[{ "type": "public-key", "id": <the credential's id> }]`
+  first, as it keeps no discoverable credentials, and set the answer's `response.userHandle` to
+  the registration options' `publicKey.user.id`, as it returns none. The README has the code.
 
 ## Exact and race-free
 

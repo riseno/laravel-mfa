@@ -18,7 +18,8 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// [`confirm`](Self::confirm). Calling it again mails a new code.
     ///
     /// It fails with `AlreadyEnabled` when email codes are on, `Invalid` when the user has no
-    /// address, and `TooManyAttempts` past `MFA_MAX_ATTEMPTS` codes in a minute.
+    /// address, and `TooManyAttempts` past `MFA_MAX_ATTEMPTS` codes in a minute, counted with
+    /// [`Mfa::send_email_code`]'s.
     ///
     /// ```no_run
     /// # async fn example(user: impl laravel_mfa::HasMfa) -> laravel::Result<()> {
@@ -58,7 +59,8 @@ impl Mfa {
     /// they ask for one.
     ///
     /// It fails with `401` for a guest, `NotEnabled` when email codes aren't on, and
-    /// `TooManyAttempts` past `MFA_MAX_ATTEMPTS` codes in a minute.
+    /// `TooManyAttempts` past `MFA_MAX_ATTEMPTS` codes in a minute, counted with
+    /// [`enable_email`](UserMfa::enable_email)'s.
     ///
     /// ```no_run
     /// use laravel::auth::Auth;
