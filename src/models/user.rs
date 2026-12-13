@@ -269,7 +269,8 @@ impl<U: HasMfa> UserMfa<'_, U> {
     }
 
     /// Turn `factor` off, and delete what it kept: the TOTP secret, the email code, the recovery
-    /// codes or every passkey. Nothing changes, and nothing is dispatched, when it isn't on.
+    /// codes or every passkey. The last factor off takes the recovery codes and remembered
+    /// devices with it. Nothing changes, and nothing is dispatched, when it isn't on.
     ///
     /// ```no_run
     /// use laravel_mfa::prelude::*;
@@ -299,10 +300,26 @@ impl<U: HasMfa> UserMfa<'_, U> {
                     .await?;
             }
             if deleted > 0 {
+                self.forget_ways_around().await?;
                 FactorDisabled { user_id, factor }.dispatch().await?;
             }
             Ok(())
         })
         .await
+    }
+
+    /// With no factor left on, delete the recovery codes and remembered devices, so they don't
+    /// get around the next factor the user turns on.
+    pub(crate) async fn forget_ways_around(&self) -> laravel::Result<()> {
+        if MfaFactor::confirmed(self.id()).exists().await? {
+            return Ok(());
+        }
+        for table in ["mfa_recovery_codes", "mfa_remembered_devices"] {
+            db::table(table)
+                .filter(col("user_id").eq(self.id()))
+                .delete()
+                .await?;
+        }
+        Ok(())
     }
 }

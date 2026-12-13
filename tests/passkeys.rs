@@ -136,10 +136,12 @@ async fn a_passkey_signs_in_and_removing_the_last_turns_passkeys_off() {
 
     cluster
         .on(0, async || {
+            taylor.mfa().generate_recovery_codes().await.unwrap();
             let passkeys = taylor.mfa().passkeys().await.unwrap();
             assert_eq!(passkeys.len(), 1);
             taylor.mfa().remove_passkey(passkeys[0].id).await.unwrap();
             assert!(taylor.mfa().factors().await.unwrap().is_empty());
+            assert_eq!(taylor.mfa().recovery_codes_left().await.unwrap(), 0);
         })
         .await;
 }

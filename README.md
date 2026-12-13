@@ -197,8 +197,8 @@ pub async fn recovery_codes(Authenticated(user): Authenticated<User>) -> laravel
   Using one dispatches `RecoveryCodeUsed` with how many are `left`, and `recovery_codes_left()`
   says so too, for a nudge to make new ones.
 - They're a way back in, not a factor: with only them, `enabled()` is false.
-  `disable(Factor::RecoveryCode)` deletes them. Turning off the last factor leaves them, and they
-  work again once a factor is back on.
+  `disable(Factor::RecoveryCode)` deletes them. Turning off the last factor deletes them too, and
+  forgets every remembered device, so neither gets around the next factor turned on.
 
 ## Email codes
 

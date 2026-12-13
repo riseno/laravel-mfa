@@ -4,6 +4,7 @@
 mod common;
 mod routes;
 
+use laravel::db::{self, values};
 use laravel::event::{self, EventFake};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -226,4 +227,45 @@ async fn ten_servers_store_one_device_once() {
         .sum();
     assert_eq!(told, 1);
     visit(&cluster, &taylor, "laptop").await.assert_ok();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn turning_off_the_last_factor_forgets_devices_and_recovery_codes() {
+    let cluster = cluster(1, MfaServiceProvider::new()).await;
+    let taylor = enabled(&cluster, "Taylor").await;
+    remember(&cluster, 0, &taylor, "laptop").await.assert_ok();
+    let codes_left = async |off: Factor| {
+        cluster
+            .on(0, async || {
+                taylor.mfa().disable(off).await.unwrap();
+                taylor.mfa().recovery_codes_left().await.unwrap()
+            })
+            .await
+    };
+    cluster
+        .on(0, async || {
+            taylor.mfa().generate_recovery_codes().await.unwrap();
+            db::table("mfa_factors")
+                .insert(values! {
+                    user_id: id(&taylor),
+                    factor: "email",
+                    confirmed_at: 0,
+                    created_at: 0,
+                    updated_at: 0,
+                })
+                .await
+                .unwrap();
+        })
+        .await;
+
+    // With email codes still on, the recovery codes and the device stay...
+    assert_eq!(codes_left(Factor::Totp).await, 10);
+    visit(&cluster, &taylor, "laptop").await.assert_ok();
+
+    // ...and with nothing on, they go, so they don't come back with the next factor.
+    assert_eq!(codes_left(Factor::Email).await, 0);
+    cluster.on(0, async || enable(&taylor).await).await;
+    visit(&cluster, &taylor, "laptop")
+        .await
+        .assert_redirect_to("/two-factor-challenge");
 }

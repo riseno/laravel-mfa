@@ -130,8 +130,8 @@ impl<U: HasMfa> UserMfa<'_, U> {
             .await
     }
 
-    /// Remove the user's passkey `id`. The last turns passkeys off, with `FactorDisabled`.
-    /// Nothing changes when it isn't one of theirs.
+    /// Remove the user's passkey `id`. The last turns passkeys off, with `FactorDisabled`, as
+    /// [`disable`](Self::disable) does. Nothing changes when it isn't one of theirs.
     ///
     /// ```no_run
     /// # async fn example(user: impl laravel_mfa::HasMfa, id: i64) -> laravel::Result<()> {
@@ -158,6 +158,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
             return Ok(());
         }
         if disabled == 1 {
+            self.forget_ways_around().await?;
             FactorDisabled {
                 user_id,
                 factor: Factor::Passkey,

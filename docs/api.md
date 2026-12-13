@@ -213,10 +213,13 @@ UsedCode::spend(user_id: i64, Factor, &str) -> bool // true for the one call, on
 ```
 
 - `confirm` turns on the pending TOTP or email factor the code is right for. The user's first
-  factor counts as passing the challenge in this session; another one doesn't. It counts toward `MFA_MAX_ATTEMPTS`, and fails with
-  `NotEnabled` when none is pending and `InvalidCode` when the code is wrong.
+  factor counts as passing the challenge in this session; another one doesn't. It counts toward
+  `MFA_MAX_ATTEMPTS`, and fails with `NotEnabled` when none is pending and `InvalidCode` when the
+  code is wrong.
 - `disable(Factor::Passkey)` removes every passkey and `disable(Factor::RecoveryCode)` every
   recovery code. Nothing changes, and nothing is dispatched, for a factor that isn't on.
+- The last factor off, by `disable` or `remove_passkey`, deletes the recovery codes and forgets
+  every remembered device, so neither gets around the next factor turned on.
 
 ## TOTP and recovery codes
 
