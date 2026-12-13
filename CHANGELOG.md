@@ -1,0 +1,38 @@
+# Changelog
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the version
+[Semantic Versioning](https://semver.org/).
+
+## 0.1.0
+
+Unreleased. The first version: multi-factor sign-in for Laravel Rust 0.3, on SQLite, PostgreSQL
+and MySQL. The [README](README.md) shows each part and [docs/api.md](docs/api.md) lists every
+item.
+
+### Added
+
+- `HasMfa` on the user model, with `user.mfa()` (or `Mfa::for_(&user)`) for one user's factors:
+  `enabled`, `factors`, `confirm` and `disable`.
+- Authenticator apps: `enable_totp` with the secret, the `otpauth://` URL and `qr_svg()`, a
+  window of `MFA_TOTP_WINDOW` steps, and each code good once.
+- Ten recovery codes of `XXXXX-XXXXX`, kept as HMACs and shown once, with `RecoveryCodeUsed` and
+  how many are left.
+- Email codes: `enable_email` and `Mfa::send_email_code`, six digits that work for
+  `MFA_EMAIL_CODE_MINUTES`, the newest only, mailed as `EmailCodeMail`.
+- Passkeys, feature `passkeys`: `passkey_options` and `add_passkey`, `Mfa::challenge_passkey` as
+  the second step, and passwordless sign-in with `Mfa::login_options` and `Mfa::login`, with
+  `MFA_PASSKEY_ORIGIN` and `MFA_PASSKEY_RP_ID`.
+- `Mfa::challenge(&auth, code)` for any code, with `MFA_MAX_ATTEMPTS` a minute counted across
+  servers, and `.remember_device()` to skip it on that browser for `MFA_REMEMBER_DAYS`.
+- `RequireMfa`, which sends a browser to the challenge or setup page and gives JSON a `403`, and
+  `RequireMfa::step_up()` for a challenge passed within `MFA_STEP_UP_MINUTES`.
+- `Requirement::Everyone` and `Requirement::roles(..)`, and `Requirement::Organizations` with
+  feature `organization`, each with a grace of `MFA_GRACE_DAYS` that starts once per user.
+- Remembered devices: `devices`, `forget_device` and `forget_devices`.
+- Seven events, and `.notify()` on the provider for `FactorEnabledMail` and
+  `RecoveryCodeUsedMail`.
+- `mfa:prune`, scheduled daily, for used codes, expired email codes and expired devices.
+- `laravel_mfa::testing`: `fake()`, under which every factor takes `"000000"`, its assertions, and
+  `pass_challenge(&user)`.
+- Errors with a status, a plain message, a code and a JSON body, and boot checks for settings out
+  of range, pages that aren't paths, and the `memory` cache store in production.

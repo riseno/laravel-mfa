@@ -13,7 +13,7 @@ use crate::Error;
 /// | `MFA_GRACE_DAYS` | `7` | How long a user who must have MFA may sign in without it |
 /// | `MFA_REMEMBER_DAYS` | `30` | How long a remembered device skips the challenge; `0` turns it off |
 /// | `MFA_STEP_UP_MINUTES` | `15` | How long a passed challenge satisfies `RequireMfa::step_up()` |
-/// | `MFA_PASSKEY_RP_ID` | `APP_URL`'s host | The passkeys' relying party |
+/// | `MFA_PASSKEY_RP_ID` | `MFA_PASSKEY_ORIGIN`'s host | The passkeys' relying party |
 /// | `MFA_PASSKEY_ORIGIN` | `APP_URL` | The origin a passkey answer must come from |
 ///
 /// Or set them in code:
@@ -53,7 +53,7 @@ pub struct MfaConfig {
     /// How many minutes a passed challenge satisfies `RequireMfa::step_up()`.
     #[env("MFA_STEP_UP_MINUTES", default = 15)]
     pub step_up_minutes: i64,
-    /// The passkeys' relying party ID, `APP_URL`'s host unless it's set.
+    /// The passkeys' relying party ID, `MFA_PASSKEY_ORIGIN`'s host unless it's set.
     #[env("MFA_PASSKEY_RP_ID")]
     pub passkey_rp_id: Option<String>,
     /// The origin a passkey answer must come from, `APP_URL` unless it's set.
