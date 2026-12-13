@@ -11,7 +11,7 @@ homepage = "https://packages.atomesh.io/packages/laravel-mfa"
 keywords = ["laravel", "mfa", "totp", "passkeys", "webauthn"]
 categories = ["web-programming", "authentication"]
 exclude = [".env", "*.sqlite*"]
-publish = false
+publish = true
 
 [package.metadata.docs.rs]
 # Models need a database driver to build.

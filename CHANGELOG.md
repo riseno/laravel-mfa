@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## 0.1.0
 
-Unreleased. The first version: multi-factor sign-in for Laravel Rust 0.3, on SQLite, PostgreSQL
+2026-12-13. The first version: multi-factor sign-in for Laravel Rust 0.3, on SQLite, PostgreSQL
 and MySQL. The [README](README.md) shows each part and [docs/api.md](docs/api.md) lists every
 item.
 
