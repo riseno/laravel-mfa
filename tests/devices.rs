@@ -257,13 +257,14 @@ async fn turning_off_the_last_factor_forgets_devices_and_recovery_codes() {
     cluster
         .on(0, async || {
             taylor.mfa().generate_recovery_codes().await.unwrap();
+            let now = laravel::now().timestamp();
             db::table("mfa_factors")
                 .insert(values! {
                     user_id: id(&taylor),
                     factor: "email",
-                    confirmed_at: 0,
-                    created_at: 0,
-                    updated_at: 0,
+                    confirmed_at: now,
+                    created_at: now,
+                    updated_at: now,
                 })
                 .await
                 .unwrap();
