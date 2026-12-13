@@ -1,0 +1,33 @@
+#![doc = include_str!("../README.md")]
+
+mod config;
+mod error;
+mod events;
+mod factors;
+mod http;
+mod integrations;
+mod models;
+mod notifications;
+mod policy;
+mod service_provider;
+pub mod testing;
+
+pub use config::MfaConfig;
+pub use error::{Error, MfaError};
+pub use events::{
+    ChallengeFailed, ChallengePassed, DeviceRemembered, FactorDisabled, FactorEnabled,
+    RecoveryCodeUsed, RecoveryCodesGenerated,
+};
+pub use factors::{Factor, Mfa};
+pub use http::{PendingChallenge, RequireMfa, RequireStepUp};
+pub use models::*;
+pub use policy::Requirement;
+pub use service_provider::MfaServiceProvider;
+
+/// What most code needs: `use laravel_mfa::prelude::*;`.
+pub mod prelude {
+    pub use crate::{
+        Error, Factor, HasMfa, Mfa, MfaError, MfaServiceProvider, RequireMfa, RequireStepUp,
+        Requirement,
+    };
+}
