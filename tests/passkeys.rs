@@ -173,6 +173,22 @@ async fn boot_refuses_an_origin_or_relying_party_that_isnt_one() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_name_longer_than_its_column_is_refused_not_cut() {
+    let cluster = servers(1).await;
+    let taylor = cluster.on(0, async || user("Taylor").await).await;
+    let error = cluster
+        .on(0, async || {
+            taylor
+                .mfa()
+                .add_passkey(&"a".repeat(256), json!({}))
+                .await
+                .unwrap_err()
+        })
+        .await;
+    assert!(error.to_string().contains("at most 255 characters"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn removing_the_last_passkey_while_adding_another_leaves_passkeys_on() {
     let cluster = servers(2).await;
     let taylor = cluster.on(0, async || user("Taylor").await).await;

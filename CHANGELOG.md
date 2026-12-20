@@ -3,6 +3,24 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the version
 [Semantic Versioning](https://semver.org/).
 
+## 0.2.0
+
+2026-12-20. Support for Laravel Rust 0.4.0 (and laravel-organization 0.3 for the `organization`
+feature). 0.1 is for Laravel Rust 0.3.
+
+### Changed
+
+- Needs `laravel-rust` `=0.4.0`, and `laravel-rust-http` `=0.4.0`, which the package pins for the
+  session's internals. No public API changed.
+- Laravel Rust 0.4.0 gives the remember-me cookie no expiry date, so users who signed in with it
+  sign in again once their sessions expire. The package's remembered devices aren't affected.
+
+### Fixed
+
+- `add_passkey` refuses a name of more than 255 characters with `Invalid`. Its insert is
+  `INSERT IGNORE` on MySQL, which cut the name and wrote it. The other `insert_or_ignore` calls
+  take only enums, ids, timestamps, 64-character digests and a UUID, and need no check.
+
 ## 0.1.0
 
 2026-12-13. The first version: multi-factor sign-in for Laravel Rust 0.3, on SQLite, PostgreSQL

@@ -63,7 +63,8 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// `name`. The first turns passkeys on, with `FactorEnabled`.
     ///
     /// It fails with `PasskeyRejected` when the answer doesn't verify, isn't to this session's
-    /// options, or is a passkey added already.
+    /// options, or is a passkey added already, and with `Invalid` for a name of more than 255
+    /// characters.
     ///
     /// ```no_run
     /// # async fn example(user: impl laravel_mfa::HasMfa, credential: serde_json::Value) -> laravel::Result<()> {
@@ -71,6 +72,14 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// # Ok(()) }
     /// ```
     pub async fn add_passkey(&self, name: &str, credential: Value) -> laravel::Result<Passkey> {
+        // `mfa_passkeys.name` is a `varchar(255)`, and `insert_or_ignore` is `INSERT IGNORE` on
+        // MySQL, which would cut a longer name and write it.
+        if name.chars().count() > 255 {
+            return Err(Error::Invalid {
+                message: "A passkey's name takes at most 255 characters: shorten it".to_owned(),
+            }
+            .into());
+        }
         let session = session("user.mfa().add_passkey()")?;
         let (Some((handle, state)), Ok(credential)) = (
             session.pull::<(Uuid, PasskeyRegistration)>(REGISTRATION),
