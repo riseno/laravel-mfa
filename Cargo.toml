@@ -1,6 +1,6 @@
 [package]
 name = "laravel-mfa"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 description = "Multi-factor sign-in for Laravel Rust: TOTP with a QR code, recovery codes, email codes and passkeys, with a policy, step-up and remembered devices"
@@ -25,11 +25,11 @@ organization = ["dep:laravel-organization"]
 passkeys = ["dep:webauthn-rs", "dep:url"]
 
 [dependencies]
-laravel = { package = "laravel-rust", version = "=0.4.0", default-features = false, features = ["database"] }
+laravel = { package = "laravel-rust", version = "=0.5.0", default-features = false, features = ["database"] }
 # The current request's session outside a handler's arguments (`SessionInternals::of`), which the
 # `laravel` crate keeps to its own crates.
-laravel-http = { package = "laravel-rust-http", version = "=0.4.0", default-features = false }
-laravel-organization = { version = "0.3", optional = true }
+laravel-http = { package = "laravel-rust-http", version = "=0.5.0", default-features = false }
+laravel-organization = { version = "0.5", optional = true }
 getrandom = "0.4"
 hex = "0.4"
 hmac = "0.13"
@@ -44,7 +44,7 @@ url = { version = "2", optional = true }
 webauthn-rs = { version = "0.6", optional = true, features = ["conditional-ui", "danger-allow-state-serialisation"] }
 
 [dev-dependencies]
-laravel = { package = "laravel-rust", version = "=0.4.0", default-features = false, features = ["database-sqlite", "minijinja"] }
+laravel = { package = "laravel-rust", version = "=0.5.0", default-features = false, features = ["database-sqlite", "minijinja"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 # A software passkey, to make and sign credentials in the passkey tests: MPL-2.0, as webauthn-rs.
 webauthn-authenticator-rs = { version = "0.6", features = ["softpasskey"] }

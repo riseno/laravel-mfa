@@ -475,7 +475,7 @@ laravel_mfa::testing::pass_challenge(&user) -> serde_json::Value // for .with_se
   `FactorEnabled` goes out once.
 - Attempts are counted in the cache, so they hold across servers that share a cache store
   (`redis` or `database`), not the `memory` store, which boot refuses in production.
-- On MySQL, Laravel Rust 0.3.0 and 0.4.0's `DatabaseStore::add` can deadlock when requests race on a user's
+- On MySQL, Laravel Rust 0.3.0, 0.4.0 and 0.5.0's `DatabaseStore::add` can deadlock when requests race on a user's
   expired attempt counter, and the request that loses fails with a `500` before its code is
   checked. Use `redis` there to avoid it.
 - TOTP secrets are encrypted with the app key, and decrypt with `APP_PREVIOUS_KEYS` after a
@@ -517,4 +517,4 @@ TEST_DATABASE_URL=mysql://root:password@127.0.0.1:3306/mfa \
 ```
 
 `tests/distributed.rs` runs ten servers on one user at once. Every build names a database driver,
-as Laravel Rust 0.4.0's database crate builds only with one.
+as Laravel Rust's database crate builds only with one.

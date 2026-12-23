@@ -3,6 +3,20 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the version
 [Semantic Versioning](https://semver.org/).
 
+## 0.3.0
+
+2026-12-23. Support for Laravel Rust 0.5.0 (and laravel-organization 0.5 for the `organization`
+feature). 0.2 is for Laravel Rust 0.4.
+
+### Changed
+
+- Needs `laravel-rust` `=0.5.0`, and `laravel-rust-http` `=0.5.0`, which the package pins for the
+  session's internals. No public API changed, and nothing else was forced: the 0.5.0 breaks don't
+  touch the package.
+- Laravel Rust 0.5.0 runs a write outside a transaction again after a dropped connection. Every
+  count, spend and replace the package makes is in a transaction or is one `insert_or_ignore`,
+  `upsert` or `delete` that applies once the same way twice, so none can double.
+
 ## 0.2.0
 
 2026-12-20. Support for Laravel Rust 0.4.0 (and laravel-organization 0.3 for the `organization`
