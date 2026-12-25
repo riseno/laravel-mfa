@@ -110,18 +110,23 @@ impl Mailable for RecoveryCodeUsedMail {
 /// Mail [`FactorEnabledMail`]: a listener `.notify()` registers.
 pub(crate) async fn factor_enabled<U: HasMfa>(event: Event<FactorEnabled>) {
     let factor = event.factor;
-    notify::<U>(event.user_id, FactorEnabledMail { factor }).await;
+    notify::<U>(event.user_type, event.user_id, FactorEnabledMail { factor }).await;
 }
 
 /// Mail [`RecoveryCodeUsedMail`]: a listener `.notify()` registers.
 pub(crate) async fn recovery_code_used<U: HasMfa>(event: Event<RecoveryCodeUsed>) {
-    notify::<U>(event.user_id, RecoveryCodeUsedMail { left: event.left }).await;
+    let mail = RecoveryCodeUsedMail { left: event.left };
+    notify::<U>(event.user_type, event.user_id, mail).await;
 }
 
 /// Mail `mailable` to `user_id`'s `mfa_email()`, if they have one, in the background. The events
 /// that call it are held until their transaction commits, where a listener's error would fail
 /// the sign-in that spent a code, so a failure is reported instead.
-async fn notify<U: HasMfa>(user_id: i64, mailable: impl Mailable) {
+async fn notify<U: HasMfa>(user_type: &str, user_id: i64, mailable: impl Mailable) {
+    // Another user type's ID names someone else in `U`'s table.
+    if user_type != U::META.morph {
+        return;
+    }
     let sent = async {
         let user = db::table(U::META.table)
             .filter(col(U::META.key.name()).eq(user_id))

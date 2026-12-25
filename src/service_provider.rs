@@ -26,7 +26,7 @@ fn users<U: HasMfa>(
 ) -> Pin<Box<dyn Future<Output = laravel::Result<Option<MfaUser>>> + Send + '_>> {
     Box::pin(async move {
         Ok(request.user::<U>().await?.map(|user| MfaUser {
-            id: user.mfa().id(),
+            owner: user.mfa().owner(),
             roles: user.mfa_roles(),
         }))
     })
@@ -36,6 +36,10 @@ fn users<U: HasMfa>(
 pub(crate) struct Settings {
     pub(crate) users: Users,
     pub(crate) requirement: Requirement,
+    /// `U`'s morph name, table and key column.
+    pub(crate) user_type: &'static str,
+    pub(crate) table: &'static str,
+    pub(crate) key: &'static str,
 }
 
 /// Registers MFA for the user model `U`: the `mfa_*` migrations, who must have it, and the pages
@@ -220,6 +224,9 @@ impl<U: HasMfa> ServiceProvider for MfaServiceProvider<U> {
         app.instance(Settings {
             users: users::<U>,
             requirement: self.requirement.clone(),
+            user_type: U::META.morph,
+            table: U::META.table,
+            key: U::META.key.name(),
         });
         app.instance(testing::Fakes::default());
         app.events().listen(testing::passed);

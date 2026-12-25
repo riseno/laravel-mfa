@@ -14,7 +14,7 @@ use laravel::auth::Auth;
 use laravel::http::Json;
 use laravel::testing::prelude::*;
 use laravel_mfa::{Factor, HasMfa, Mfa, MfaServiceProvider, RequireMfa};
-use passkey::{answer, origin, post, register, with_passkeys};
+use passkey::{answer, origin, post, register, register_on, with_passkeys};
 use serde_json::{Value, json};
 use webauthn_authenticator_rs::prelude::*;
 use webauthn_authenticator_rs::softpasskey::SoftPasskey;
@@ -233,4 +233,38 @@ async fn wait(micros: i64) {
     while start.elapsed() < wait {
         tokio::task::yield_now().await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rekeyed_passkey_outlives_the_old_key() {
+    const NEW_KEY: &str = "base64:YmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmI=";
+    // Before the rotation, during it, and after it.
+    let cluster = cluster_with(3, |url, i| {
+        let app = with_passkeys(application(url)).with_providers(|providers| {
+            providers.add(MfaServiceProvider::<User>::new());
+        });
+        match i {
+            0 => app,
+            1 => app.with_envs([("APP_KEY", NEW_KEY), ("APP_PREVIOUS_KEYS", common::APP_KEY)]),
+            _ => app.with_envs([("APP_KEY", NEW_KEY)]),
+        }
+    })
+    .await;
+    let taylor = cluster.on(0, async || user("Taylor").await).await;
+    let mut key = SoftPasskey::new(true);
+    register_on(&cluster, [0, 0], &taylor, &mut key).await;
+
+    cluster.apps[1]
+        .command("mfa:rekey")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("re-keyed 1 passkeys");
+
+    let (options, credential) = answer(&cluster, 2, &taylor, &mut key).await;
+    post(&cluster, 2, "/challenge/passkey")
+        .acting_as(&taylor)
+        .with_cookies_from(&options)
+        .json(&credential)
+        .await
+        .assert_successful();
 }

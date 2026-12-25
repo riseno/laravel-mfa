@@ -2,14 +2,17 @@
 
 use laravel::console::{Console, clap};
 use laravel::container::Registrar;
+use laravel::db::{self, col};
 use laravel::time::{Dates, ToSpan};
 
+use crate::service_provider::Settings;
 use crate::{EmailCode, Factor, MfaConfig, RememberedDevice, UsedCode};
 
 /// Delete the rows that no longer refuse or let anything through: used codes past the time their
-/// code could pass, and the email codes and remembered devices that have expired.
+/// code could pass, the email codes and remembered devices that have expired, and the
+/// requirements of users and organizations that are gone.
 ///
-/// It keeps every `mfa_requirements` row, one a user and organization: the row is when the
+/// It keeps every other `mfa_requirements` row, one a user and organization: the row is when the
 /// user's grace started, so deleting it would start a new grace.
 #[derive(clap::Parser)]
 #[command(name = "mfa:prune")]
@@ -46,11 +49,44 @@ impl Prune {
             .filter(RememberedDevice::expires_at.le(now))
             .delete()
             .await?;
+        let requirements = stale_requirements().await?;
         console.info(format!(
-            "Pruned {codes} used codes, {emails} email codes and {devices} remembered devices."
+            "Pruned {codes} used codes, {emails} email codes, {devices} remembered devices and {requirements} requirements."
         ));
         Ok(())
     }
+}
+
+/// Delete the requirements whose grace can't apply to anyone: the provider's users who have no
+/// row, and, under `Requirement::Organizations`, organizations that were purged. Another user
+/// type's rows are its own application's to judge.
+async fn stale_requirements() -> laravel::Result<u64> {
+    let settings = laravel::resolve::<Settings>().await?;
+    let pruned = db::table("mfa_requirements")
+        .filter(
+            col("user_type").eq(settings.user_type)
+                & col("user_id").is_not_in(db::table(settings.table).select([settings.key])),
+        )
+        .delete()
+        .await?;
+    #[cfg(feature = "organization")]
+    let pruned = pruned + purged_organizations(&settings).await?;
+    Ok(pruned)
+}
+
+#[cfg(feature = "organization")]
+async fn purged_organizations(settings: &Settings) -> laravel::Result<u64> {
+    if settings.requirement != crate::Requirement::Organizations {
+        return Ok(0);
+    }
+    use laravel::model::Model as _;
+    use laravel_organization::Organization;
+
+    let organizations = db::table(Organization::META.table).select(["id"]);
+    db::table("mfa_requirements")
+        .filter(col("organization_id").ne(0) & col("organization_id").is_not_in(organizations))
+        .delete()
+        .await
 }
 
 pub(crate) fn register(app: &mut Registrar) {

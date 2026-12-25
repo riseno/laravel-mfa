@@ -9,7 +9,7 @@ code works once and the attempt limit holds when many servers check codes at onc
 ## At a glance
 
 ```toml
-laravel-mfa = { version = "0.3", features = ["passkeys"] }   # and "organization", for its policy
+laravel-mfa = { version = "0.4", features = ["passkeys"] }   # and "organization", for its policy
 ```
 
 ```rust,no_run
@@ -55,6 +55,9 @@ Every type, method, setting, route, event, table and message is in the [referenc
 - [Tell the user](#tell-the-user)
 - [Many servers at once](#many-servers-at-once)
 - [Pruning](#pruning)
+- [Ask whether the challenge passed](#ask-whether-the-challenge-passed)
+- [Rotate the app key](#rotate-the-app-key)
+- [Upgrade from 0.3](#upgrade-from-03)
 - [Test your app](#test-your-app)
 - [Not supported yet](#not-supported-yet)
 - [Testing the crate](#testing-the-crate)
@@ -63,11 +66,11 @@ Every type, method, setting, route, event, table and message is in the [referenc
 
 ```toml
 [dependencies]
-laravel-mfa = "0.3"
-# laravel-mfa = { version = "0.3", features = ["passkeys", "organization"] }
+laravel-mfa = "0.4"
+# laravel-mfa = { version = "0.4", features = ["passkeys", "organization"] }
 ```
 
-laravel-mfa 0.3 is for Laravel Rust 0.5; 0.2 is for Laravel Rust 0.4 and 0.1 for Laravel Rust 0.3.
+laravel-mfa 0.4 and 0.3 are for Laravel Rust 0.5; 0.2 is for Laravel Rust 0.4 and 0.1 for Laravel Rust 0.3.
 Laravel Rust 0.4 gives the remember-me cookie no expiry date, so a user who signed in with it signs
 in again once their session expires; the package's own remembered devices are unaffected.
 
@@ -103,9 +106,9 @@ pub struct User {
 impl HasMfa for User {}
 ```
 
-Then `cargo run -- migrate`: the package keeps seven tables, `mfa_factors`, `mfa_recovery_codes`,
-`mfa_used_codes`, `mfa_email_codes`, `mfa_passkeys`, `mfa_remembered_devices` and
-`mfa_requirements`. It needs Laravel Rust 0.4 with a database (SQLite, PostgreSQL or MySQL),
+Then `cargo run -- migrate`: the package keeps eight tables, `mfa_factors`, `mfa_recovery_codes`,
+`mfa_used_codes`, `mfa_email_codes`, `mfa_passkeys`, `mfa_remembered_devices`,
+`mfa_requirements` and `mfa_previous_keys`. It needs Laravel Rust 0.5 with a database (SQLite, PostgreSQL or MySQL),
 sessions (the `web` route group has them), a cache store every server shares in production, and
 the scheduler's cron entry, as `mfa:prune` runs on a schedule the package registers itself:
 
@@ -116,6 +119,11 @@ the scheduler's cron entry, as `mfa:prune` runs on a schedule the package regist
 - **The user**: `mfa_email()` is where email codes and notices go, the `email` column unless you
   override it, and `mfa_roles()` is what a role requirement checks, the `role` column, a string or
   an array. The key is a `u64` or `i64`.
+- **More than one kind of user**: every row carries the model's morph name (`user`, `operator`)
+  beside the key, so two user models in one database, such as customers and an admin app's
+  operators, share no secret, code, device or requirement, whatever their IDs. Renaming the struct
+  renames the morph and leaves its rows behind: keep the old name with `#[model(morph = "..")]`.
+  The provider's `U` is the one `RequireMfa`, the mails and `mfa:prune` are about.
 - **`user.mfa()`** holds everything about one user's factors. `Mfa::for_(&user)` is the same, for
   code that reads better from the facade; `Mfa`'s other calls are about the signed-in request and
   take the `Auth<User>` extractor.
@@ -438,7 +446,7 @@ providers.add(MfaServiceProvider::<User>::new().require(Requirement::Everyone));
 With the `organization` feature, each organization says whether its members must have it:
 
 ```toml
-laravel-mfa = { version = "0.3", features = ["organization"] }
+laravel-mfa = { version = "0.4", features = ["organization"] }
 laravel-organization = "0.5"
 ```
 
@@ -473,8 +481,8 @@ acme.settings_mut().set("mfa.required", true).await?;
   says how to set it up; `ORGANIZATION_PROJECTS=false` turns its projects off if you don't use them.
 - The grace is per user and organization: joining a second organization that requires it starts
   another.
-- `mfa:prune` never deletes `mfa_requirements` rows: deleting one would start that user's grace
-  again.
+- `mfa:prune` deletes a `mfa_requirements` row only once its user or organization is gone:
+  deleting any other would start that user's grace again.
 
 ## Tell the user
 
@@ -494,7 +502,7 @@ providers.add(MfaServiceProvider::<User>::new().notify());
 - Email codes are mailed with or without `.notify()`.
 - To change the mails, copy the package's `resources/views/mail/factor-enabled.html` and
   `recovery-code-used.html` to your `resources/views/vendor/mfa/mail/`.
-- For anything else, listen for the events, each with the `user_id`: `FactorEnabled`,
+- For anything else, listen for the events, each with the `user_type` and `user_id`: `FactorEnabled`,
   `FactorDisabled`, `RecoveryCodesGenerated`, `RecoveryCodeUsed`, `ChallengePassed`,
   `ChallengeFailed` and `DeviceRemembered`. Those that write are dispatched inside the transaction,
   so a listener hears them once it commits.
@@ -539,10 +547,72 @@ cargo run -- mfa:prune
   `cargo run -- schedule:work` runs the schedule locally.
 - It deletes used TOTP codes once their window has passed, used email codes after
   `MFA_EMAIL_CODE_MINUTES`, used passkey challenges after `SESSION_LIFETIME`, and email codes and
-  remembered devices that have expired: "Pruned 12 used codes, 3 email codes and 1 remembered
-  devices."
-- It keeps the `mfa_requirements` rows, as each is when a grace started, and used recovery codes,
-  which go when the user generates new ones.
+  remembered devices that have expired: "Pruned 12 used codes, 3 email codes, 1 remembered devices
+  and 2 requirements."
+- It deletes the `mfa_requirements` rows of the provider's users that are no longer in their
+  table (a soft-deleted user is still there), and, with `Requirement::Organizations`, of
+  organizations that were purged. It keeps the others, as each is when a grace started, and used
+  recovery codes, which go when the user generates new ones.
+
+## Ask whether the challenge passed
+
+`RequireMfa` is how a route asks for the second step. A handler that must decide for itself, such
+as one that accepts an invitation for a signed-in user, asks `Mfa::passed`:
+
+```rust,no_run
+# use laravel::http::Request;
+# use laravel_mfa::prelude::*;
+# async fn example<U: HasMfa>(request: Request, user: U) -> laravel::Result<()> {
+if user.mfa().enabled().await? && !Mfa::passed(&request).await? {
+    // refuse, or send them to the challenge
+}
+# Ok(()) }
+```
+
+It's `true` when the signed-in user passed the challenge in this session or is on a remembered
+device, and `false` for a guest or a user who passed none.
+
+## Rotate the app key
+
+Set the new `APP_KEY`, move the old one to `APP_PREVIOUS_KEYS`, deploy, and then:
+
+```text
+cargo run -- mfa:rekey
+```
+
+It encrypts the TOTP secrets and looks the passkeys up under the new key. Only the HMACs of the
+recovery codes and device tokens are stored, which no other key can be worked out from, so it
+keeps the old key in `mfa_previous_keys`, encrypted under the new one, and they're looked up with
+it too. Then `APP_PREVIOUS_KEYS` can go:
+
+- **Run it at every rotation**, before removing the old key: what was kept at the last one is
+  encrypted under the key you're about to retire.
+- **Remembered devices** also need their cookie, which is encrypted: `RequireMfa` sends a
+  remembered browser's again as it visits, so keep the old key a while. A browser that didn't
+  visit in between is asked for a code once more.
+- **Two applications on one database** each run it. It leaves the rows its keys can't read.
+- A kept key only finds recovery codes and device tokens. It encrypts no session or cookie again.
+
+## Upgrade from 0.3
+
+0.4 keys every row by the user's type as well as their ID.
+
+1. `cargo run -- migrate` adds `user_type` to the tables. The rows you have get the morph name of
+   the provider's model, `user` for `MfaServiceProvider<User>`, so nothing is lost. Run it from
+   the application whose users those rows are.
+2. **If two user models already share the tables**, because one's IDs start high so they never
+   meet, move the other's rows to its own type in a migration of yours, on all seven tables:
+
+   ```text
+   UPDATE mfa_factors SET user_type = 'operator' WHERE user_id >= 1000000000000;
+   ```
+
+3. Users pass the challenge once more: a session from 0.3 names no type.
+4. In code: `UsedCode::spend` takes the user's type first, the models and events have a
+   `user_type`, and a query of your own on a model filters by it, as in
+   `RecoveryCode::user_type.eq(User::META.morph) & RecoveryCode::user_id.eq(id)`.
+5. From now on, run `mfa:rekey` when you [rotate the app key](#rotate-the-app-key). If you rotated
+   before upgrading and `APP_PREVIOUS_KEYS` still has the old key, run it now.
 
 ## Test your app
 

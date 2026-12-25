@@ -9,6 +9,7 @@ use laravel_http::context::Internals as _;
 use serde_json::Value;
 
 use crate::http::challenge::{PASSED, Passed};
+use crate::models::user::Owner;
 use crate::{ChallengePassed, HasMfa};
 
 /// The code every factor takes under the fake.
@@ -72,10 +73,10 @@ pub struct MfaFake {
 
 #[derive(Debug, Default)]
 struct Records {
-    /// Who passed the challenge, by the key the package's tables keep.
-    passed: Vec<i64>,
+    /// Who passed the challenge, by user type and the key the package's tables keep.
+    passed: Vec<(&'static str, i64)>,
     /// Who was mailed an email code.
-    emailed: Vec<i64>,
+    emailed: Vec<(&'static str, i64)>,
 }
 
 impl MfaFake {
@@ -88,8 +89,11 @@ impl MfaFake {
     /// When they didn't.
     #[track_caller]
     pub fn assert_challenge_passed<U: HasMfa>(&self, user: &U) {
-        let id = user.mfa().id();
-        let passed = self.records().passed.contains(&id);
+        let Owner {
+            user_type,
+            user_id: id,
+        } = user.mfa().owner();
+        let passed = self.records().passed.contains(&(user_type, id));
         assert!(passed, "user {id} didn't pass the MFA challenge");
     }
 
@@ -101,8 +105,11 @@ impl MfaFake {
     /// When they weren't.
     #[track_caller]
     pub fn assert_email_code_sent<U: HasMfa>(&self, user: &U) {
-        let id = user.mfa().id();
-        let emailed = self.records().emailed.contains(&id);
+        let Owner {
+            user_type,
+            user_id: id,
+        } = user.mfa().owner();
+        let emailed = self.records().emailed.contains(&(user_type, id));
         assert!(emailed, "user {id} wasn't mailed an MFA email code");
     }
 
@@ -131,8 +138,10 @@ impl MfaFake {
 /// # }
 /// ```
 pub fn pass_challenge<U: HasMfa>(user: &U) -> Value {
+    let Owner { user_type, user_id } = user.mfa().owner();
     let passed = Passed {
-        user_id: user.mfa().id(),
+        user_type: user_type.to_owned(),
+        user_id,
         at: laravel_http::clock::system_timestamp().as_second(),
     };
     serde_json::json!({ PASSED: passed })
@@ -154,15 +163,17 @@ pub(crate) fn accepts(code: &str) -> bool {
 }
 
 /// Note that `user_id` was mailed an email code.
-pub(crate) fn emailed(user_id: i64) {
+pub(crate) fn emailed(owner: Owner) {
     if let Some(fake) = current() {
-        fake.records().emailed.push(user_id);
+        fake.records()
+            .emailed
+            .push((owner.user_type, owner.user_id));
     }
 }
 
 /// Note who passed the challenge: a listener the provider registers.
 pub(crate) async fn passed(event: Event<ChallengePassed>) {
     if let Some(fake) = current() {
-        fake.records().passed.push(event.user_id);
+        fake.records().passed.push((event.user_type, event.user_id));
     }
 }

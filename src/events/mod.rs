@@ -20,6 +20,8 @@ use crate::Factor;
 #[derive(Clone, Debug, Event)]
 #[non_exhaustive]
 pub struct FactorEnabled {
+    /// The user's model, by its morph name, such as `user`.
+    pub user_type: &'static str,
     pub user_id: i64,
     pub factor: Factor,
 }
@@ -39,6 +41,8 @@ pub struct FactorEnabled {
 #[derive(Clone, Debug, Event)]
 #[non_exhaustive]
 pub struct FactorDisabled {
+    /// The user's model, by its morph name, such as `user`.
+    pub user_type: &'static str,
     pub user_id: i64,
     pub factor: Factor,
 }
@@ -58,6 +62,8 @@ pub struct FactorDisabled {
 #[derive(Clone, Debug, Event)]
 #[non_exhaustive]
 pub struct RecoveryCodesGenerated {
+    /// The user's model, by its morph name, such as `user`.
+    pub user_type: &'static str,
     pub user_id: i64,
 }
 
@@ -78,6 +84,8 @@ pub struct RecoveryCodesGenerated {
 #[derive(Clone, Debug, Event)]
 #[non_exhaustive]
 pub struct RecoveryCodeUsed {
+    /// The user's model, by its morph name, such as `user`.
+    pub user_type: &'static str,
     pub user_id: i64,
     pub left: u64,
 }
@@ -97,6 +105,8 @@ pub struct RecoveryCodeUsed {
 #[derive(Clone, Debug, Event)]
 #[non_exhaustive]
 pub struct ChallengePassed {
+    /// The user's model, by its morph name, such as `user`.
+    pub user_type: &'static str,
     pub user_id: i64,
     pub factor: Factor,
 }
@@ -116,6 +126,8 @@ pub struct ChallengePassed {
 #[derive(Clone, Debug, Event)]
 #[non_exhaustive]
 pub struct ChallengeFailed {
+    /// The user's model, by its morph name, such as `user`.
+    pub user_type: &'static str,
     pub user_id: i64,
 }
 
@@ -134,6 +146,8 @@ pub struct ChallengeFailed {
 #[derive(Clone, Debug, Event)]
 #[non_exhaustive]
 pub struct DeviceRemembered {
+    /// The user's model, by its morph name, such as `user`.
+    pub user_type: &'static str,
     pub user_id: i64,
     pub device_id: i64,
 }

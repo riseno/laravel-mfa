@@ -24,6 +24,7 @@ Every type, method, setting, route, event, table and message in laravel-mfa. The
 - [Errors](#errors)
 - [Tables and models](#tables-and-models)
 - [mfa:prune](#mfaprune)
+- [mfa:rekey](#mfarekey)
 - [Testing your app](#testing-your-app)
 - [Exact and race-free](#exact-and-race-free)
 - [Not in the API, on purpose](#not-in-the-api-on-purpose)
@@ -116,6 +117,10 @@ and `MfaError`.
   again, within a window.
 - **`setup()`** on the middleware, for the setup pages: `step_up()` for a user with a factor, and
   open to one without, who would otherwise be sent to the page they're on.
+- **`Mfa::passed(&request)`** takes the request, as the second step is the request's: its session
+  and its device cookie.
+- **`user_type`** is the model's morph name, `Model::META.morph`, what Laravel's polymorphic
+  `*_type` columns hold.
 - **`Requirement`**, not a callback: three policies and `None`. An app with its own rule leaves it
   `None` and sends users to the setup page itself.
 
@@ -212,7 +217,7 @@ user.mfa().enabled() -> bool                   // a confirmed factor; recovery c
 user.mfa().factors() -> Vec<Factor>            // confirmed ones, the first confirmed first
 user.mfa().confirm(&str) -> Factor             // the pending factor the code is for; FactorEnabled
 user.mfa().disable(Factor) -> ()               // deletes what it kept; FactorDisabled
-UsedCode::spend(user_id: i64, Factor, &str) -> bool // true for the one call, on any server, that spends it
+UsedCode::spend(user_type: &str, user_id: i64, Factor, &str) -> bool // true for the one call, on any server, that spends it
 ```
 
 - `confirm` turns on the pending TOTP or email factor the code is right for. The user's first
@@ -282,10 +287,14 @@ Mfa::login(&Auth<U>, credential: Value) -> U            // signs in, through the
 ```rust,ignore
 Mfa::challenge(&Auth<U>, code: &str) -> PendingChallenge // awaits to the Factor it passed with
 PendingChallenge::remember_device(self) -> Self          // and remember this browser
+Mfa::passed(&Request) -> bool                            // in this session, or a remembered device
 ```
 
+- `Mfa::passed` is `false` for a guest and for a user who passed no challenge, so for one with no
+  factor.
+
 - A guest gets `401`, and a user with no confirmed factor `NotEnabled`.
-- `MFA_MAX_ATTEMPTS` wrong codes a minute and `MFA_MAX_DAILY_ATTEMPTS` a day, counted per user in
+- `MFA_MAX_ATTEMPTS` wrong codes a minute and `MFA_MAX_DAILY_ATTEMPTS` a day, counted per user type and ID in
   the cache, then `TooManyAttempts` with `retry_after`, the seconds until the next try, which
   `message()` gives in minutes past 90 seconds. Each limit gives its tries back evenly, so once
   the day's 100 are spent, one comes back every 14.4 minutes. A right code clears both counts.
@@ -343,21 +352,21 @@ user.mfa().forget_devices() -> u64             // every one of the user's, as af
   the user, the browser's name (`Safari on macOS`), its IP and an expiry `MFA_REMEMBER_DAYS` on.
 - The cookie goes out with the next response through `RequireMfa` or `step_up()`, which writes the
   row and dispatches `DeviceRemembered`. The requests it lets through note `last_used_at`, once a
-  minute at most.
+  minute at most, and send the cookie again then, so it moves to a new `APP_KEY`.
 
 ## Events
 
 | Event | Fields | When |
 | --- | --- | --- |
-| `FactorEnabled` | `user_id`, `factor` | `confirm`, the first passkey |
-| `FactorDisabled` | `user_id`, `factor` | `disable`, the last passkey removed |
-| `RecoveryCodesGenerated` | `user_id` | `generate_recovery_codes` |
-| `RecoveryCodeUsed` | `user_id`, `left: u64` | a recovery code passes the challenge |
-| `ChallengePassed` | `user_id`, `factor` | the challenge, a passkey, a passwordless sign-in |
-| `ChallengeFailed` | `user_id` | a wrong code or passkey |
-| `DeviceRemembered` | `user_id`, `device_id` | the response that sets a remembered device's cookie |
+| `FactorEnabled` | `user_type`, `user_id`, `factor` | `confirm`, the first passkey |
+| `FactorDisabled` | `user_type`, `user_id`, `factor` | `disable`, the last passkey removed |
+| `RecoveryCodesGenerated` | `user_type`, `user_id` | `generate_recovery_codes` |
+| `RecoveryCodeUsed` | `user_type`, `user_id`, `left: u64` | a recovery code passes the challenge |
+| `ChallengePassed` | `user_type`, `user_id`, `factor` | the challenge, a passkey, a passwordless sign-in |
+| `ChallengeFailed` | `user_type`, `user_id` | a wrong code or passkey |
+| `DeviceRemembered` | `user_type`, `user_id`, `device_id` | the response that sets a remembered device's cookie |
 
-`user_id` is the key the package's tables keep, an `i64`. The events that come with a write are
+`user_type` is the model's morph name, and `user_id` the key the package's tables keep, an `i64`. The events that come with a write are
 dispatched inside its transaction, so a listener hears them once it commits; `ChallengePassed` and
 `ChallengeFailed` are dispatched after it.
 
@@ -406,25 +415,28 @@ A `Config` error is a `500` the app's error page shows, and fails boot when a se
 
 ## Tables and models
 
-The provider's migration creates them all, `mfa_passkeys` too, so turning on the feature later
+The provider's migrations create them all, `mfa_passkeys` too, so turning on the feature later
 needs no migration. Each model is `#[non_exhaustive]`; the digests, secrets, passkeys and user
-handles are `#[serde(skip)]`, and `UsedCode`'s `code` is a TOTP step or a digest.
+handles are `#[serde(skip)]`, and `UsedCode`'s `code` is a TOTP step or a digest. Every table but
+`mfa_previous_keys` has a `user_type`, the user model's morph name, and a query of your own filters
+by it beside `user_id`.
 
 | Table | Model | Columns | Unique |
 | --- | --- | --- | --- |
-| `mfa_factors` | `MfaFactor` | `user_id`, `factor`, `secret` (encrypted), `confirmed_at`, `last_used_at`, timestamps | `user_id`, `factor` |
-| `mfa_recovery_codes` | `RecoveryCode` | `user_id`, `code_hash`, `used_at`, `created_at` | `user_id`, `code_hash` |
-| `mfa_used_codes` | `UsedCode` | `user_id`, `factor`, `code`, `used_at` | `user_id`, `factor`, `code` |
-| `mfa_email_codes` | `EmailCode` | `user_id`, `code_hash`, `expires_at`, `created_at` | `user_id` |
-| `mfa_passkeys` | `Passkey` | `user_id`, `name`, `credential_hash`, `user_handle`, `passkey`, `sign_count`, `last_used_at`, timestamps | `credential_hash` |
-| `mfa_remembered_devices` | `RememberedDevice` | `user_id`, `token_hash`, `name`, `ip`, `expires_at`, `last_used_at`, `created_at` | `token_hash` |
-| `mfa_requirements` | `MfaRequirement` | `user_id`, `organization_id` (`0` outside one), `required_at`, timestamps | `user_id`, `organization_id` |
+| `mfa_factors` | `MfaFactor` | `user_type`, `user_id`, `factor`, `secret` (encrypted), `confirmed_at`, `last_used_at`, timestamps | `user_type`, `user_id`, `factor` |
+| `mfa_recovery_codes` | `RecoveryCode` | `user_type`, `user_id`, `code_hash`, `used_at`, `created_at` | `user_type`, `user_id`, `code_hash` |
+| `mfa_used_codes` | `UsedCode` | `user_type`, `user_id`, `factor`, `code`, `used_at` | `user_type`, `user_id`, `factor`, `code` |
+| `mfa_email_codes` | `EmailCode` | `user_type`, `user_id`, `code_hash`, `expires_at`, `created_at` | `user_type`, `user_id` |
+| `mfa_passkeys` | `Passkey` | `user_type`, `user_id`, `name`, `credential_hash`, `user_handle`, `passkey`, `sign_count`, `last_used_at`, timestamps | `credential_hash` |
+| `mfa_remembered_devices` | `RememberedDevice` | `user_type`, `user_id`, `token_hash`, `name`, `ip`, `expires_at`, `last_used_at`, `created_at` | `token_hash` |
+| `mfa_requirements` | `MfaRequirement` | `user_type`, `user_id`, `organization_id` (`0` outside one), `required_at`, timestamps | `user_type`, `user_id`, `organization_id` |
+| `mfa_previous_keys` | none | `previous_key` (encrypted), `created_at` | none |
 
 ## mfa:prune
 
 ```text
 cargo run -- mfa:prune
-Pruned 12 used codes, 3 email codes and 1 remembered devices.
+Pruned 12 used codes, 3 email codes, 1 remembered devices and 2 requirements.
 ```
 
 Scheduled daily by the provider. It deletes:
@@ -435,9 +447,25 @@ Scheduled daily by the provider. It deletes:
 - used email codes after `MFA_EMAIL_CODE_MINUTES`;
 - used passkey challenges after `SESSION_LIFETIME`, as long as a copy of the session could hold
   one;
-- email codes and remembered devices that have expired.
+- email codes and remembered devices that have expired;
+- requirements of the provider's users who have no row, and, with `Requirement::Organizations`, of
+  organizations that have none.
 
-It keeps `mfa_requirements`, and used recovery codes, which go when the user generates new ones.
+It keeps the other `mfa_requirements` rows, and used recovery codes, which go when the user
+generates new ones.
+
+## mfa:rekey
+
+```text
+cargo run -- mfa:rekey
+Kept 1 previous keys, re-encrypted 40 TOTP secrets and re-keyed 3 passkeys.
+```
+
+Run it after `APP_KEY` changes, while `APP_PREVIOUS_KEYS` holds the old one; running it again is
+safe. It encrypts the TOTP secrets and digests the passkeys' credential IDs under the current key,
+and keeps each previous key in `mfa_previous_keys`, encrypted under the current one, to look
+recovery codes and device tokens up with. It leaves rows its keys can't read, another
+application's. The README's [Rotate the app key](../README.md#rotate-the-app-key) says the rest.
 
 ## Testing your app
 
@@ -466,7 +494,7 @@ laravel_mfa::testing::pass_challenge(&user) -> serde_json::Value // for .with_se
 
 ## Exact and race-free
 
-- A TOTP or email code works once: spending it inserts `(user_id, factor, code)` into
+- A TOTP or email code works once: spending it inserts `(user_type, user_id, factor, code)` into
   `mfa_used_codes`, whose unique index lets one server's insert in, and the others' change no
   row. A TOTP code is spent as its factor row and time step, so a code seen at the edge of the
   window can't come back, and an app enabled again, a new row, passes its first code at once.
@@ -480,7 +508,7 @@ laravel_mfa::testing::pass_challenge(&user) -> serde_json::Value // for .with_se
   checked. Use `redis` there to avoid it.
 - TOTP secrets are encrypted with the app key, and decrypt with `APP_PREVIOUS_KEYS` after a
   rotation. Recovery codes, email codes and device tokens are HMACs with the app key, looked up
-  under each of the keys.
+  under each of the keys, and recovery codes and device tokens under the keys `mfa:rekey` kept.
 - A passkey's sign counter is a compare-and-set, `WHERE sign_count < ?`, so a cloned
   authenticator's replay is refused even when two servers verify at once.
 - The challenge's state is in the session, never in a server's memory.

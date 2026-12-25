@@ -69,6 +69,10 @@ mod private {
 /// # Ok(()) }
 /// ```
 ///
+/// The package's rows are keyed by the model's morph name, such as `user`, and the user's key, so
+/// two user models in one database share nothing. Renaming the struct renames the morph and
+/// leaves its rows behind: give it the old name with `#[model(morph = "..")]`.
+///
 /// Email codes go to its `email` column, and `Requirement::Roles` reads its `role` column, a
 /// string or an array of them. Override [`mfa_email`](Self::mfa_email) or
 /// [`mfa_roles`](Self::mfa_roles) when the model keeps them elsewhere, or skips them in its JSON.
@@ -147,6 +151,14 @@ fn column(user: &impl Serialize, name: &str) -> Option<Value> {
     }
 }
 
+/// Whose a row is: the user model's morph name and the user's key, so two user types with one ID
+/// share nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Owner {
+    pub(crate) user_type: &'static str,
+    pub(crate) user_id: i64,
+}
+
 /// One user's MFA: what `user.mfa()` and `Mfa::for_(&user)` return.
 ///
 /// ```no_run
@@ -164,14 +176,17 @@ pub struct UserMfa<'a, U> {
 }
 
 impl<U: HasMfa> UserMfa<'_, U> {
-    /// The user's key, as the package's tables keep it.
-    pub(crate) fn id(&self) -> i64 {
-        U::META.key.get(self.user).to_i64()
+    /// Whose rows these are.
+    pub(crate) fn owner(&self) -> Owner {
+        Owner {
+            user_type: U::META.morph,
+            user_id: U::META.key.get(self.user).to_i64(),
+        }
     }
 
     /// The user's rows of `mfa_factors`, pending and confirmed.
     pub(crate) fn rows(&self) -> db::Builder<MfaFactor> {
-        MfaFactor::query().filter(MfaFactor::user_id.eq(self.id()))
+        MfaFactor::of(self.owner())
     }
 
     /// Whether the user has a confirmed factor, so `RequireMfa` challenges them. Recovery codes
@@ -183,7 +198,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// # Ok(()) }
     /// ```
     pub async fn enabled(&self) -> laravel::Result<bool> {
-        MfaFactor::confirmed(self.id()).exists().await
+        MfaFactor::confirmed(self.owner()).exists().await
     }
 
     /// The user's confirmed factors, the first confirmed first.
@@ -196,7 +211,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// # Ok(()) }
     /// ```
     pub async fn factors(&self) -> laravel::Result<Vec<Factor>> {
-        let rows = MfaFactor::confirmed(self.id())
+        let rows = MfaFactor::confirmed(self.owner())
             .oldest(MfaFactor::confirmed_at)
             .get()
             .await?;
@@ -224,8 +239,9 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// # Ok(()) }
     /// ```
     pub async fn confirm(&self, code: &str) -> laravel::Result<Factor> {
-        let user_id = self.id();
-        challenge::attempt(user_id).await?;
+        let owner = self.owner();
+        let Owner { user_type, user_id } = owner;
+        challenge::attempt(owner).await?;
         let pending = self
             .rows()
             .filter(MfaFactor::confirmed_at.is_null())
@@ -235,9 +251,9 @@ impl<U: HasMfa> UserMfa<'_, U> {
             return Err(Error::NotEnabled.into());
         }
         // A new factor proves its own code, not the one the user had: only the first passes.
-        let first = !MfaFactor::confirmed(user_id).exists().await?;
+        let first = !MfaFactor::confirmed(owner).exists().await?;
         for row in &pending {
-            if !factors::verify(row, code).await? {
+            if !factors::verify(owner, row, code).await? {
                 continue;
             }
             let now = laravel::now().timestamp();
@@ -251,6 +267,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
                     .await?;
                 if confirmed == 1 {
                     FactorEnabled {
+                        user_type,
                         user_id,
                         factor: row.factor,
                     }
@@ -260,13 +277,13 @@ impl<U: HasMfa> UserMfa<'_, U> {
                 Ok(())
             })
             .await?;
-            challenge::clear(user_id).await?;
+            challenge::clear(owner).await?;
             if let Some(session) = challenge::session().filter(|_| first) {
-                challenge::mark_passed(&session, user_id)?;
+                challenge::mark_passed(&session, owner)?;
             }
             return Ok(row.factor);
         }
-        Err(factors::refusal(&pending, code).await?)
+        Err(factors::refusal(owner, &pending, code).await?)
     }
 
     /// Turn `factor` off, and delete what it kept: the TOTP secret, the email code, the recovery
@@ -281,7 +298,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// # Ok(()) }
     /// ```
     pub async fn disable(&self, factor: Factor) -> laravel::Result<()> {
-        let user_id = self.id();
+        let Owner { user_type, user_id } = self.owner();
         let kept = match factor {
             Factor::Totp => None,
             Factor::RecoveryCode => Some("mfa_recovery_codes"),
@@ -296,13 +313,19 @@ impl<U: HasMfa> UserMfa<'_, U> {
                 .await?;
             if let Some(table) = kept {
                 deleted += db::table(table)
-                    .filter(col("user_id").eq(user_id))
+                    .filter(col("user_type").eq(user_type) & col("user_id").eq(user_id))
                     .delete()
                     .await?;
             }
             if deleted > 0 {
                 self.forget_ways_around().await?;
-                FactorDisabled { user_id, factor }.dispatch().await?;
+                FactorDisabled {
+                    user_type,
+                    user_id,
+                    factor,
+                }
+                .dispatch()
+                .await?;
             }
             Ok(())
         })
@@ -312,12 +335,13 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// With no factor left on, delete the recovery codes and remembered devices, so they don't
     /// get around the next factor the user turns on.
     pub(crate) async fn forget_ways_around(&self) -> laravel::Result<()> {
-        if MfaFactor::confirmed(self.id()).exists().await? {
+        let Owner { user_type, user_id } = self.owner();
+        if MfaFactor::confirmed(self.owner()).exists().await? {
             return Ok(());
         }
         for table in ["mfa_recovery_codes", "mfa_remembered_devices"] {
             db::table(table)
-                .filter(col("user_id").eq(self.id()))
+                .filter(col("user_type").eq(user_type) & col("user_id").eq(user_id))
                 .delete()
                 .await?;
         }

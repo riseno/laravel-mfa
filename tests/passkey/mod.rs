@@ -68,13 +68,23 @@ pub fn origin() -> Url {
 /// Add a passkey on `key` for `taylor`, from options made on another server, and return the
 /// options and the credential, as JSON.
 pub async fn register(cluster: &Cluster, taylor: &User, key: &mut SoftPasskey) -> (Value, Value) {
-    let options = post(cluster, 0, "/passkeys/options")
+    register_on(cluster, [0, 1], taylor, key).await
+}
+
+/// [`register`], with the options from the first of `servers` and the passkey added on the other.
+pub async fn register_on(
+    cluster: &Cluster,
+    servers: [usize; 2],
+    taylor: &User,
+    key: &mut SoftPasskey,
+) -> (Value, Value) {
+    let options = post(cluster, servers[0], "/passkeys/options")
         .acting_as(taylor)
         .await;
     let made = key
         .do_registration(origin(), serde_json::from_value(options.json()).unwrap())
         .unwrap();
-    post(cluster, 1, "/passkeys")
+    post(cluster, servers[1], "/passkeys")
         .acting_as(taylor)
         .with_cookies_from(&options)
         .json(&made)

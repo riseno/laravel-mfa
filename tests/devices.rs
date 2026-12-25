@@ -38,7 +38,9 @@ async fn remember(cluster: &Cluster, i: usize, user: &User, token: &str) -> Test
         .acting_as(user)
         .header("user-agent", SAFARI)
         .with_session(passed(user, now))
-        .with_session(json!({ "mfa.device": { "user_id": id(user), "token": token } }))
+        .with_session(
+            json!({ "mfa.device": { "user_type": "user", "user_id": id(user), "token": token } }),
+        )
         .await
 }
 
@@ -215,9 +217,9 @@ async fn ten_servers_store_one_device_once() {
                     .get("/dashboard")
                     .acting_as(&taylor)
                     .with_session(passed(&taylor, now))
-                    .with_session(
-                        json!({ "mfa.device": { "user_id": id(&taylor), "token": "laptop" } }),
-                    )
+                    .with_session(json!({ "mfa.device": {
+                            "user_type": "user", "user_id": id(&taylor), "token": "laptop",
+                        } }))
                     .await;
                 response.assert_ok();
                 response.cookie("mfa_device")

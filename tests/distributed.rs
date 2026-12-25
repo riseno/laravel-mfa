@@ -111,7 +111,9 @@ async fn ten_servers_spend_one_code_once() {
     // The same TOTP step, given to every server twice over, all at once...
     let spent = cluster
         .race(20, |_| {
-            Box::pin(async move { UsedCode::spend(user_id, Factor::Totp, "59000001").await })
+            Box::pin(
+                async move { UsedCode::spend("user", user_id, Factor::Totp, "59000001").await },
+            )
         })
         .await;
     let spent: Vec<bool> = spent.into_iter().map(Result::unwrap).collect();
@@ -127,7 +129,7 @@ async fn ten_servers_spend_one_code_once() {
             assert_eq!(rows, 1);
             // ...and an email code's digest is a code of its own, even with the same text.
             assert!(
-                UsedCode::spend(user_id, Factor::Email, "59000001")
+                UsedCode::spend("user", user_id, Factor::Email, "59000001")
                     .await
                     .unwrap()
             );

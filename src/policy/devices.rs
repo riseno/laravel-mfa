@@ -9,6 +9,7 @@ use laravel::time::{Dates as _, ToSpan as _};
 use serde::{Deserialize, Serialize};
 
 use crate::factors::crypto::{self, CODE_ALPHABET};
+use crate::models::user::Owner;
 use crate::{DeviceRemembered, HasMfa, MfaConfig, RememberedDevice, UserMfa};
 
 /// The encrypted cookie that carries a remembered device's token.
@@ -20,32 +21,44 @@ const PENDING: &str = "mfa.device";
 /// A device the challenge remembered, waiting in the session for its row and cookie.
 #[derive(Deserialize, Serialize)]
 struct Pending {
+    user_type: String,
     user_id: i64,
     token: String,
 }
 
-/// Whether `request` comes from a browser `user_id` remembered, which hasn't expired or been
-/// forgotten.
-pub(crate) async fn recognizes(request: &Request, user_id: i64) -> laravel::Result<bool> {
+/// `owner`'s devices.
+fn owned(owner: Owner) -> db::Builder<RememberedDevice> {
+    RememberedDevice::query().filter(
+        RememberedDevice::user_type.eq(owner.user_type)
+            & RememberedDevice::user_id.eq(owner.user_id),
+    )
+}
+
+/// `Some` when `request` comes from a browser `owner` remembered, which hasn't expired or been
+/// forgotten, with its cookie to send again once a minute at most: the cookie is encrypted, so
+/// that moves it to a new `APP_KEY` before the old one is retired.
+pub(crate) async fn recognizes(
+    request: &Request,
+    owner: Owner,
+) -> laravel::Result<Option<Option<Cookie>>> {
     if MfaConfig::current().remember_days == 0 {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(token) = request.cookie(COOKIE) else {
-        return Ok(false);
+        return Ok(None);
     };
     let now = laravel::now().timestamp();
     // ponytail: one SELECT a request on a remembered device, so forgetting it signs the browser
     // out at once; keep the pass in the session and check less often if the reads matter.
-    let Some(device) = RememberedDevice::query()
+    let Some(device) = owned(owner)
         .filter(
-            RememberedDevice::user_id.eq(user_id)
-                & RememberedDevice::token_hash.is_in(crypto::digests(&token)?)
+            RememberedDevice::token_hash.is_in(crypto::stored_digests(&token).await?)
                 & RememberedDevice::expires_at.gt(now),
         )
         .first()
         .await?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     // `last_used_at` moves once a minute at most, so a browser's requests don't each write.
     if device
@@ -56,28 +69,37 @@ pub(crate) async fn recognizes(request: &Request, user_id: i64) -> laravel::Resu
             .filter(RememberedDevice::id.eq(device.id))
             .update_values(values! { last_used_at: now })
             .await?;
+        let cookie = Cookie::new(COOKIE, token.to_string()).expires(device.expires_at);
+        return Ok(Some(Some(cookie)));
     }
-    Ok(true)
+    Ok(Some(None))
 }
 
-/// Remember the browser of `session` for `user_id`. The browser's name and IP are the request's,
+/// Remember the browser of `session` for `owner`. The browser's name and IP are the request's,
 /// so the token waits in the session for [`store`] on `RequireMfa`'s next response.
-pub(crate) async fn remember(session: &Session, user_id: i64) -> laravel::Result<()> {
+pub(crate) async fn remember(session: &Session, owner: Owner) -> laravel::Result<()> {
     if MfaConfig::current().remember_days == 0 {
         return Ok(());
     }
     let token = crypto::random_string(CODE_ALPHABET, 40)?;
-    session.put(PENDING, Pending { user_id, token });
+    let Owner { user_type, user_id } = owner;
+    let pending = Pending {
+        user_type: user_type.to_owned(),
+        user_id,
+        token,
+    };
+    session.put(PENDING, pending);
     Ok(())
 }
 
-/// The cookie for the device [`remember`] left in the session of `request` for `user_id`, once
+/// The cookie for the device [`remember`] left in the session of `request` for `owner`, once
 /// its row is written and `DeviceRemembered` dispatched.
-pub(crate) async fn store(request: &Request, user_id: i64) -> laravel::Result<Option<Cookie>> {
+pub(crate) async fn store(request: &Request, owner: Owner) -> laravel::Result<Option<Cookie>> {
+    let Owner { user_type, user_id } = owner;
     let Some(pending) = request.session()?.pull::<Pending>(PENDING) else {
         return Ok(None);
     };
-    if pending.user_id != user_id {
+    if pending.user_type != user_type || pending.user_id != user_id {
         return Ok(None);
     }
     let now = laravel::now();
@@ -92,6 +114,7 @@ pub(crate) async fn store(request: &Request, user_id: i64) -> laravel::Result<Op
         // listeners.
         let inserted = db::table("mfa_remembered_devices")
             .insert_or_ignore(values! {
+                user_type: user_type,
                 user_id: user_id,
                 token_hash: &token_hash,
                 name: &name,
@@ -106,7 +129,13 @@ pub(crate) async fn store(request: &Request, user_id: i64) -> laravel::Result<Op
                 .value(RememberedDevice::id)
                 .await?
                 .unwrap_or_default();
-            DeviceRemembered { user_id, device_id }.dispatch().await?;
+            DeviceRemembered {
+                user_type,
+                user_id,
+                device_id,
+            }
+            .dispatch()
+            .await?;
         }
         Ok(())
     })
@@ -159,11 +188,8 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// # Ok(()) }
     /// ```
     pub async fn devices(&self) -> laravel::Result<Vec<RememberedDevice>> {
-        RememberedDevice::query()
-            .filter(
-                RememberedDevice::user_id.eq(self.id())
-                    & RememberedDevice::expires_at.gt(laravel::now().timestamp()),
-            )
+        owned(self.owner())
+            .filter(RememberedDevice::expires_at.gt(laravel::now().timestamp()))
             .latest(RememberedDevice::id)
             .get()
             .await
@@ -178,8 +204,8 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// # Ok(()) }
     /// ```
     pub async fn forget_device(&self, id: i64) -> laravel::Result<()> {
-        RememberedDevice::query()
-            .filter(RememberedDevice::id.eq(id) & RememberedDevice::user_id.eq(self.id()))
+        owned(self.owner())
+            .filter(RememberedDevice::id.eq(id))
             .delete()
             .await?;
         Ok(())
@@ -194,10 +220,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// # Ok(()) }
     /// ```
     pub async fn forget_devices(&self) -> laravel::Result<u64> {
-        RememberedDevice::query()
-            .filter(RememberedDevice::user_id.eq(self.id()))
-            .delete()
-            .await
+        owned(self.owner()).delete().await
     }
 }
 

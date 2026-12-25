@@ -4,6 +4,7 @@ pub(crate) mod devices;
 
 use laravel::db::{self, values};
 
+use crate::models::user::Owner;
 use crate::{MfaConfig, MfaRequirement};
 
 /// Who must have MFA: `RequireMfa` sends a user it applies to, who has no factor, to the setup
@@ -88,7 +89,7 @@ impl Requirement {
 /// The signed-in user, as the middleware needs them, whatever the app's user model.
 #[derive(Clone, Debug)]
 pub(crate) struct MfaUser {
-    pub(crate) id: i64,
+    pub(crate) owner: Owner,
     pub(crate) roles: Vec<String>,
 }
 
@@ -101,10 +102,12 @@ pub(crate) async fn must_enroll(
     let Some(organization_id) = requirement.applies(user)? else {
         return Ok(false);
     };
+    let Owner { user_type, user_id } = user.owner;
     let required_at = || {
         MfaRequirement::query()
             .filter(
-                MfaRequirement::user_id.eq(user.id)
+                MfaRequirement::user_type.eq(user_type)
+                    & MfaRequirement::user_id.eq(user_id)
                     & MfaRequirement::organization_id.eq(organization_id),
             )
             .value(MfaRequirement::required_at)
@@ -117,7 +120,8 @@ pub(crate) async fn must_enroll(
             // its time, so the grace starts once.
             db::table("mfa_requirements")
                 .insert_or_ignore(values! {
-                    user_id: user.id,
+                    user_type: user_type,
+                    user_id: user_id,
                     organization_id: organization_id,
                     required_at: now,
                     created_at: now,

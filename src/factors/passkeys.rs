@@ -16,6 +16,7 @@ use webauthn_rs::prelude::{
 
 use super::crypto;
 use crate::http::challenge;
+use crate::models::user::Owner;
 use crate::{
     ChallengeFailed, ChallengePassed, Error, Factor, FactorDisabled, FactorEnabled, HasMfa, Mfa,
     MfaConfig, MfaFactor, Passkey, UsedCode, UserMfa,
@@ -52,7 +53,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
         let name = self
             .user
             .mfa_email()
-            .unwrap_or_else(|| self.id().to_string());
+            .unwrap_or_else(|| self.owner().user_id.to_string());
         let (options, state) =
             webauthn()?.start_passkey_registration(handle, &name, &name, Some(exclude))?;
         session.put(REGISTRATION, (handle, state));
@@ -90,11 +91,13 @@ impl<U: HasMfa> UserMfa<'_, U> {
         let Ok(passkey) = webauthn()?.finish_passkey_registration(&credential, &state) else {
             return Err(Error::PasskeyRejected.into());
         };
-        let user_id = self.id();
+        let owner = self.owner();
+        let Owner { user_type, user_id } = owner;
         let credential_hash = crypto::digest(&hex::encode(passkey.cred_id()))?;
         let now = laravel::now().timestamp();
         let added = db::table("mfa_passkeys")
             .insert_or_ignore(values! {
+                user_type: user_type,
                 user_id: user_id,
                 name: name,
                 credential_hash: credential_hash.clone(),
@@ -108,8 +111,9 @@ impl<U: HasMfa> UserMfa<'_, U> {
             return Err(Error::PasskeyRejected.into());
         }
         // Of two first passkeys added at once, one adds the factor and tells the listeners.
-        if turn_on(user_id).await? == 1 {
+        if turn_on(owner).await? == 1 {
             FactorEnabled {
+                user_type,
                 user_id,
                 factor: Factor::Passkey,
             }
@@ -132,11 +136,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// # Ok(()) }
     /// ```
     pub async fn passkeys(&self) -> laravel::Result<Vec<Passkey>> {
-        Passkey::query()
-            .filter(Passkey::user_id.eq(self.id()))
-            .oldest(Passkey::created_at)
-            .get()
-            .await
+        owned(self.owner()).oldest(Passkey::created_at).get().await
     }
 
     /// Remove the user's passkey `id`. The last turns passkeys off, with `FactorDisabled`, as
@@ -148,8 +148,9 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// # Ok(()) }
     /// ```
     pub async fn remove_passkey(&self, id: i64) -> laravel::Result<()> {
-        let user_id = self.id();
-        let mine = Passkey::query().filter(Passkey::user_id.eq(user_id));
+        let owner = self.owner();
+        let Owner { user_type, user_id } = owner;
+        let mine = owned(owner);
         if mine.clone().filter(Passkey::id.eq(id)).delete().await? == 0 {
             return Ok(());
         }
@@ -163,12 +164,13 @@ impl<U: HasMfa> UserMfa<'_, U> {
             .await?;
         // A passkey added meanwhile found passkeys on and left them so: they go back on.
         if mine.exists().await? {
-            turn_on(user_id).await?;
+            turn_on(owner).await?;
             return Ok(());
         }
         if disabled == 1 {
             self.forget_ways_around().await?;
             FactorDisabled {
+                user_type,
                 user_id,
                 factor: Factor::Passkey,
             }
@@ -234,29 +236,29 @@ impl Mfa {
             return Err(laravel_http::auth::unauthenticated());
         };
         let session = session("Mfa::challenge_passkey")?;
-        let user_id = user.mfa().id();
-        challenge::attempt(user_id).await?;
+        let owner = user.mfa().owner();
+        challenge::attempt(owner).await?;
         let (Some(state), Ok(credential)) = (
             session.pull::<PasskeyAuthentication>(CHALLENGE),
             serde_json::from_value::<PublicKeyCredential>(credential),
         ) else {
-            return failed(user_id).await;
+            return failed(owner).await;
         };
         let Some(row) = find(&credential)?
-            .filter(Passkey::user_id.eq(user_id))
+            .filter(Passkey::user_type.eq(owner.user_type) & Passkey::user_id.eq(owner.user_id))
             .first()
             .await?
         else {
-            return failed(user_id).await;
+            return failed(owner).await;
         };
         let passed = match webauthn()?.finish_passkey_authentication(&credential, &state) {
             Ok(result) => used(&row, &credential, &result).await?,
             Err(_) => false,
         };
         if !passed {
-            return failed(user_id).await;
+            return failed(owner).await;
         }
-        pass(&session, user_id).await?;
+        pass(&session, owner).await?;
         Ok(Factor::Passkey)
     }
 
@@ -309,7 +311,10 @@ impl Mfa {
         let row = match webauthn.identify_discoverable_authentication(&credential) {
             Ok((handle, _)) => {
                 find(&credential)?
-                    .filter(Passkey::user_handle.eq(handle.to_string()))
+                    .filter(
+                        Passkey::user_type.eq(U::META.morph)
+                            & Passkey::user_handle.eq(handle.to_string()),
+                    )
                     .first()
                     .await?
             }
@@ -319,7 +324,11 @@ impl Mfa {
             return Err(Error::PasskeyRejected.into());
         };
         let user_id = row.user_id;
-        challenge::attempt(user_id).await?;
+        let owner = Owner {
+            user_type: U::META.morph,
+            user_id,
+        };
+        challenge::attempt(owner).await?;
         let stored: Credential = serde_json::from_str(&row.passkey)?;
         let passed =
             match webauthn.finish_discoverable_authentication_v2(&credential, state, &stored) {
@@ -327,7 +336,7 @@ impl Mfa {
                 Err(_) => false,
             };
         if !passed {
-            return failed(user_id).await;
+            return failed(owner).await;
         }
         let Some(user) = db::table(U::META.table)
             .filter(col(U::META.key.name()).eq(user_id))
@@ -337,16 +346,24 @@ impl Mfa {
             return Err(Error::PasskeyRejected.into());
         };
         auth.login(&user).await?;
-        pass(&session, user_id).await?;
+        pass(&session, owner).await?;
         Ok(user)
     }
 }
 
-/// Turn passkeys on for `user_id`, unless they are: the number of rows added.
-async fn turn_on(user_id: i64) -> laravel::Result<u64> {
+/// `owner`'s passkeys.
+fn owned(owner: Owner) -> db::Builder<Passkey> {
+    Passkey::query()
+        .filter(Passkey::user_type.eq(owner.user_type) & Passkey::user_id.eq(owner.user_id))
+}
+
+/// Turn passkeys on for `owner`, unless they are: the number of rows added.
+async fn turn_on(owner: Owner) -> laravel::Result<u64> {
+    let Owner { user_type, user_id } = owner;
     let now = laravel::now().timestamp();
     db::table("mfa_factors")
         .insert_or_ignore(values! {
+            user_type: user_type,
             user_id: user_id,
             factor: Factor::Passkey,
             confirmed_at: now,
@@ -423,7 +440,14 @@ async fn used(
     let Some(signed) = client["challenge"].as_str() else {
         return Ok(false);
     };
-    if !UsedCode::spend(row.user_id, Factor::Passkey, &crypto::digest(signed)?).await? {
+    if !UsedCode::spend(
+        &row.user_type,
+        row.user_id,
+        Factor::Passkey,
+        &crypto::digest(signed)?,
+    )
+    .await?
+    {
         return Ok(false);
     }
     let mut stored: Credential = serde_json::from_str(&row.passkey)?;
@@ -447,20 +471,40 @@ async fn used(
     Ok(updated == 1)
 }
 
-/// Let `user_id` through the second step in `session`.
-async fn pass(session: &Session, user_id: i64) -> laravel::Result<()> {
-    challenge::clear(user_id).await?;
-    challenge::mark_passed(session, user_id)?;
+/// Look every passkey up under the current key, for `mfa:rekey`: the credential ID is in what's
+/// stored. One whose digest none of this application's keys made is left alone.
+pub(crate) async fn rekey() -> laravel::Result<u64> {
+    let mut changed = 0;
+    for row in Passkey::query().get().await? {
+        let stored: Credential = serde_json::from_str(&row.passkey)?;
+        let id = hex::encode(stored.cred_id());
+        let current = crypto::digest(&id)?;
+        if row.credential_hash != current && crypto::digests(&id)?.contains(&row.credential_hash) {
+            changed += Passkey::query()
+                .filter(Passkey::id.eq(row.id))
+                .update_values(values! { credential_hash: current })
+                .await?;
+        }
+    }
+    Ok(changed)
+}
+
+/// Let `owner` through the second step in `session`.
+async fn pass(session: &Session, owner: Owner) -> laravel::Result<()> {
+    challenge::clear(owner).await?;
+    challenge::mark_passed(session, owner)?;
     ChallengePassed {
-        user_id,
+        user_type: owner.user_type,
+        user_id: owner.user_id,
         factor: Factor::Passkey,
     }
     .dispatch()
     .await
 }
 
-/// Tell the listeners `user_id`'s passkey was refused, and refuse it.
-async fn failed<T>(user_id: i64) -> laravel::Result<T> {
-    ChallengeFailed { user_id }.dispatch().await?;
+/// Tell the listeners `owner`'s passkey was refused, and refuse it.
+async fn failed<T>(owner: Owner) -> laravel::Result<T> {
+    let Owner { user_type, user_id } = owner;
+    ChallengeFailed { user_type, user_id }.dispatch().await?;
     Err(Error::PasskeyRejected.into())
 }

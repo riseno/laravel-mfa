@@ -17,6 +17,8 @@ use laravel::time::Timestamp;
 #[non_exhaustive]
 pub struct RememberedDevice {
     pub id: i64,
+    /// The user's model, by its morph name, such as `user`: two user types may share an ID.
+    pub user_type: String,
     pub user_id: i64,
     #[serde(skip)]
     pub token_hash: String,

@@ -1,6 +1,8 @@
+use laravel::cookie::Cookie;
 use laravel::http::{Middleware, Next, Request, Response};
 
 use super::challenge;
+use crate::models::user::Owner;
 use crate::service_provider::Settings;
 use crate::{Error, MfaConfig, MfaFactor, policy};
 
@@ -115,10 +117,10 @@ impl Middleware for ProtectSetup {
 }
 
 /// `request`'s response once [`gate`] lets it through, with the cookie of a device the challenge
-/// just remembered.
+/// just remembered, or of a remembered one that's due again.
 async fn guard(request: Request, next: Next, need: Need) -> laravel::Result<Response> {
-    let user_id = gate(&request, need).await?;
-    let device = policy::devices::store(&request, user_id).await?;
+    let (owner, again) = gate(&request, need).await?;
+    let device = policy::devices::store(&request, owner).await?.or(again);
     let response = next.run(request).await;
     Ok(match device {
         Some(cookie) => response.with_cookie(cookie),
@@ -126,41 +128,41 @@ async fn guard(request: Request, next: Next, need: Need) -> laravel::Result<Resp
     })
 }
 
-/// The user's key when `request` may go on, or the refusal the provider's renderer turns into a
+/// The user, and the device cookie to send again, when `request` may go on, or the refusal the provider's renderer turns into a
 /// redirect, or a `403` for JSON.
-async fn gate(request: &Request, need: Need) -> laravel::Result<i64> {
+async fn gate(request: &Request, need: Need) -> laravel::Result<(Owner, Option<Cookie>)> {
     let settings = laravel::resolve::<Settings>().await?;
     let Some(user) = (settings.users)(request).await? else {
         return Err(laravel_http::auth::unauthenticated());
     };
-    let passed = challenge::passed(request.session()?, user.id);
+    let passed = challenge::passed(request.session()?, user.owner);
     if need == Need::Pass {
         if passed.is_some() {
-            return Ok(user.id);
+            return Ok((user.owner, None));
         }
     } else {
         let window = MfaConfig::current().step_up_minutes * 60;
         let now = laravel::now().timestamp().as_second();
         if passed.is_some_and(|passed| now - passed.at <= window) {
-            return Ok(user.id);
+            return Ok((user.owner, None));
         }
     }
-    let enabled = MfaFactor::confirmed(user.id).exists().await?;
+    let enabled = MfaFactor::confirmed(user.owner).exists().await?;
     match (need, enabled) {
         (Need::StepUp | Need::Setup, true) => Err(Error::StepUpRequired.into()),
         (Need::StepUp, false) => Err(Error::EnrollmentRequired.into()),
-        (Need::Setup, false) => Ok(user.id),
+        (Need::Setup, false) => Ok((user.owner, None)),
         (Need::Pass, true) => {
-            if !policy::devices::recognizes(request, user.id).await? {
+            let Some(again) = policy::devices::recognizes(request, user.owner).await? else {
                 return Err(Error::ChallengeRequired.into());
-            }
-            Ok(user.id)
+            };
+            Ok((user.owner, again))
         }
         (Need::Pass, false) => {
             if policy::must_enroll(&settings.requirement, &user).await? {
                 return Err(Error::EnrollmentRequired.into());
             }
-            Ok(user.id)
+            Ok((user.owner, None))
         }
     }
 }

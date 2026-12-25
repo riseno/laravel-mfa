@@ -7,7 +7,9 @@ use common::{cluster, user};
 use laravel::db::{self, values};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use laravel_mfa::{EmailCode, Factor, RememberedDevice, UsedCode};
+use laravel_mfa::{EmailCode, Factor, MfaRequirement, RememberedDevice, UsedCode};
+#[cfg(feature = "organization")]
+use laravel_mfa::{MfaServiceProvider, Requirement};
 
 /// When the command runs.
 const NOW: &str = "2026-12-13T12:00:00Z";
@@ -42,7 +44,9 @@ async fn prune_deletes_only_what_is_old_enough() {
     ] {
         for (code, time) in [("pruned", cutoff), ("kept", kept)] {
             cluster.travel_to(time);
-            let spent = cluster.on(0, async || UsedCode::spend(ids[0], factor, code).await);
+            let spent = cluster.on(0, async || {
+                UsedCode::spend("user", ids[0], factor, code).await
+            });
             assert!(spent.await.unwrap());
         }
     }
@@ -52,6 +56,7 @@ async fn prune_deletes_only_what_is_old_enough() {
             for (user_id, expires_at) in ids.into_iter().zip([NOW, "2026-12-13T12:00:01Z"]) {
                 db::table("mfa_email_codes")
                     .insert(values! {
+                        user_type: "user",
                         user_id: user_id,
                         code_hash: "digest",
                         expires_at: at(expires_at),
@@ -61,6 +66,7 @@ async fn prune_deletes_only_what_is_old_enough() {
                     .unwrap();
                 db::table("mfa_remembered_devices")
                     .insert(values! {
+                        user_type: "user",
                         user_id: user_id,
                         token_hash: format!("token {user_id}"),
                         name: "Safari on macOS",
@@ -74,6 +80,7 @@ async fn prune_deletes_only_what_is_old_enough() {
             // A grace that started long ago still counts from then.
             db::table("mfa_requirements")
                 .insert(values! {
+                    user_type: "user",
                     user_id: ids[0],
                     required_at: at("2026-01-01T00:00:00Z"),
                     created_at: at("2026-01-01T00:00:00Z"),
@@ -90,7 +97,7 @@ async fn prune_deletes_only_what_is_old_enough() {
         .await
         .assert_successful()
         .assert_error_output_contains(
-            "Pruned 3 used codes, 1 email codes and 1 remembered devices.",
+            "Pruned 3 used codes, 1 email codes, 1 remembered devices and 0 requirements.",
         );
     cluster
         .on(0, async || {
@@ -114,4 +121,88 @@ async fn prune_deletes_only_what_is_old_enough() {
         .await
         .assert_successful()
         .assert_output_contains("mfa:prune");
+}
+
+/// A requirement is stale once its user is gone: the grace it starts can't apply to anyone. Another
+/// user type's rows aren't this application's to judge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn prune_deletes_the_requirements_of_users_who_are_gone() {
+    let cluster = cluster(1).await;
+    let taylor = cluster.on(0, async || user("Taylor").await).await;
+    let taylor = i64::try_from(taylor.id).unwrap();
+    cluster
+        .on(0, async || {
+            for (user_type, user_id) in [("user", taylor), ("user", 999), ("operator", 999)] {
+                require(user_type, user_id, 0).await;
+            }
+        })
+        .await;
+
+    cluster.app().command("mfa:prune").await.assert_successful();
+
+    let left = cluster.on(0, async || requirements().await).await;
+    assert_eq!(
+        left,
+        [
+            ("operator".to_owned(), 999, 0),
+            ("user".to_owned(), taylor, 0)
+        ]
+    );
+}
+
+#[cfg(feature = "organization")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn prune_deletes_the_requirements_of_purged_organizations() {
+    let cluster = common::cluster_of(
+        1,
+        MfaServiceProvider::new().require(Requirement::Organizations),
+    )
+    .await;
+    let taylor = cluster.on(0, async || user("Taylor").await).await;
+    let taylor = i64::try_from(taylor.id).unwrap();
+    cluster
+        .on(0, async || {
+            let connection = db::default_connection().unwrap();
+            for sql in [
+                "CREATE TABLE organizations (id BIGINT PRIMARY KEY)",
+                "INSERT INTO organizations (id) VALUES (1)",
+            ] {
+                connection.query(sql).statement().await.unwrap();
+            }
+            require("user", taylor, 1).await;
+            require("user", taylor, 2).await;
+        })
+        .await;
+
+    cluster.app().command("mfa:prune").await.assert_successful();
+
+    let left = cluster.on(0, async || requirements().await).await;
+    assert_eq!(left, [("user".to_owned(), taylor, 1)]);
+}
+
+async fn require(user_type: &str, user_id: i64, organization_id: i64) {
+    let now = laravel::now().timestamp();
+    db::table("mfa_requirements")
+        .insert(values! {
+            user_type: user_type,
+            user_id: user_id,
+            organization_id: organization_id,
+            required_at: now,
+            created_at: now,
+            updated_at: now,
+        })
+        .await
+        .unwrap();
+}
+
+async fn requirements() -> Vec<(String, i64, i64)> {
+    let mut rows: Vec<_> = MfaRequirement::query()
+        .get()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.user_type, row.user_id, row.organization_id))
+        .collect();
+    rows.sort();
+    rows
 }

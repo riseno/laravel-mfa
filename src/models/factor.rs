@@ -4,6 +4,7 @@ use laravel::model::model;
 use laravel::time::Timestamp;
 
 use crate::Factor;
+use crate::models::user::Owner;
 
 /// One user's factor: pending from `enable_*` until `confirm` takes its first code, then
 /// confirmed. A user has one row per factor, by a unique index.
@@ -22,6 +23,8 @@ use crate::Factor;
 #[non_exhaustive]
 pub struct MfaFactor {
     pub id: i64,
+    /// The user's model, by its morph name, such as `user`: two user types may share an ID.
+    pub user_type: String,
     pub user_id: i64,
     pub factor: Factor,
     /// The TOTP secret, encrypted with the app key; `None` for the other factors.
@@ -35,8 +38,13 @@ pub struct MfaFactor {
 }
 
 impl MfaFactor {
-    /// `user_id`'s confirmed factors.
-    pub(crate) fn confirmed(user_id: i64) -> db::Builder<Self> {
-        Self::query().filter(Self::user_id.eq(user_id) & Self::confirmed_at.is_not_null())
+    /// `owner`'s factors, pending and confirmed.
+    pub(crate) fn of(owner: Owner) -> db::Builder<Self> {
+        Self::query().filter(Self::user_type.eq(owner.user_type) & Self::user_id.eq(owner.user_id))
+    }
+
+    /// `owner`'s confirmed factors.
+    pub(crate) fn confirmed(owner: Owner) -> db::Builder<Self> {
+        Self::of(owner).filter(Self::confirmed_at.is_not_null())
     }
 }

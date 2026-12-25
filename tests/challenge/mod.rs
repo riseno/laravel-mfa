@@ -15,8 +15,8 @@ use totp_rs::{Builder, Secret};
 
 use crate::common::{self, Cluster, User};
 
-/// The key the second server of [`rotated`] encrypts with.
-const NEW_KEY: &str = "base64:YmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmI=";
+/// The key after a rotation.
+pub const NEW_KEY: &str = "base64:YmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmI=";
 
 /// `n` servers with the provider and `POST /challenge`.
 pub async fn servers(n: usize) -> Cluster {
@@ -42,7 +42,7 @@ pub async fn rotated() -> Cluster {
     cluster
 }
 
-fn with_challenge(app: ApplicationBuilder) -> ApplicationBuilder {
+pub fn with_challenge(app: ApplicationBuilder) -> ApplicationBuilder {
     app.with_providers(|providers| {
         providers.add(MfaServiceProvider::<User>::new());
     })

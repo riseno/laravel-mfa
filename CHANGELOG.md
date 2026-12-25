@@ -3,6 +3,37 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the version
 [Semantic Versioning](https://semver.org/).
 
+## 0.4.0
+
+2026-12-25. More than one kind of user in one database, and `APP_KEY` rotation that keeps what was
+made under the old key.
+
+### Upgrading
+
+- Run `migrate`: it adds `user_type` to the tables and labels the rows you have with the morph name
+  of the provider's model (`user` for `User`). Run it from the application whose users they are.
+- If two user models shared the tables by keeping their IDs apart, set the other's rows'
+  `user_type` in a migration of yours.
+- Users pass the challenge once more, as a 0.3 session names no user type.
+- `UsedCode::spend` takes the user's type first. Filter your own queries on the models by
+  `user_type` as well as `user_id`.
+- The [README](README.md#upgrade-from-03) has the details.
+
+### Added
+
+- `user_type`, the user model's morph name, in every row's key, so two user types with one ID share
+  no secret, code, device, requirement, pass or attempt count. The models and events carry it.
+- `mfa:rekey`, run after `APP_KEY` changes: TOTP secrets and passkeys move to the new key, and the
+  old one is kept, encrypted, for recovery codes and device tokens. Table `mfa_previous_keys`.
+- `Mfa::passed(&request)`: whether the signed-in user passed the challenge, in this session or on a
+  remembered device.
+
+### Changed
+
+- `mfa:prune` also deletes the requirements of users who are gone and, with
+  `Requirement::Organizations`, of purged organizations.
+- A remembered device's cookie is sent again as `last_used_at` moves, so it follows a new `APP_KEY`.
+
 ## 0.3.0
 
 2026-12-23. Support for Laravel Rust 0.5.0 (and laravel-organization 0.5 for the `organization`

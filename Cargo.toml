@@ -1,6 +1,6 @@
 [package]
 name = "laravel-mfa"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.99"
 description = "Multi-factor sign-in for Laravel Rust: TOTP with a QR code, recovery codes, email codes and passkeys, with a policy, step-up and remembered devices"

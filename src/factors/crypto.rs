@@ -2,8 +2,10 @@
 //! the `Encrypted` column of [`MfaFactor`](crate::MfaFactor).
 
 use hmac::{Hmac, KeyInit, Mac};
-use laravel::crypt::Encrypter;
+use laravel::crypt::{Encrypter, decrypt_string};
 use sha2::Sha256;
+
+use crate::models::PreviousKey;
 
 /// Recovery codes, without the look-alikes 0/O, 1/I/L and 2/Z, 5/S, 8/B.
 pub(crate) const CODE_ALPHABET: &[u8] = b"ACDEFGHJKMNPQRTUVWXY3479";
@@ -20,6 +22,32 @@ pub(crate) fn digest(text: &str) -> laravel::Result<String> {
 pub(crate) fn digests(text: &str) -> laravel::Result<Vec<String>> {
     let encrypter = Encrypter::from_config(&laravel::config().app)?;
     Ok(encrypter.keys().map(|key| keyed(key, text)).collect())
+}
+
+/// [`digests`], then `text`'s digest under each key `mfa:rekey` kept, for what outlives
+/// `APP_PREVIOUS_KEYS`: recovery codes and device tokens, which only their HMAC is stored of.
+pub(crate) async fn stored_digests(text: &str) -> laravel::Result<Vec<String>> {
+    let mut digests = digests(text)?;
+    digests.extend(
+        kept_keys()
+            .await?
+            .into_iter()
+            .map(|(_, key)| keyed(&key, text)),
+    );
+    Ok(digests)
+}
+
+/// The keys `mfa:rekey` kept that this application can read, with their rows' IDs.
+pub(crate) async fn kept_keys() -> laravel::Result<Vec<(i64, Vec<u8>)>> {
+    Ok(PreviousKey::query()
+        .get()
+        .await?
+        .into_iter()
+        .filter_map(|row| {
+            let key = hex::decode(decrypt_string(&row.previous_key).ok()?).ok()?;
+            Some((row.id, key))
+        })
+        .collect())
 }
 
 fn keyed(key: &[u8], text: &str) -> String {

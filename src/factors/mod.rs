@@ -10,6 +10,7 @@ pub(crate) mod totp;
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::models::user::Owner;
 use crate::{Error, HasMfa, MfaFactor, UserMfa, testing};
 
 /// A way through the second step. Stored as its name in snake case, such as `recovery_code`.
@@ -68,23 +69,25 @@ impl Mfa {
 /// Whether `code` is right for `factor`, spent if it is. A recovery code has no row in
 /// `mfa_factors` and a passkey no code, so neither is checked here. Under `testing::fake()`,
 /// `"000000"` is right for every factor.
-pub(crate) async fn verify(factor: &MfaFactor, code: &str) -> laravel::Result<bool> {
+pub(crate) async fn verify(owner: Owner, factor: &MfaFactor, code: &str) -> laravel::Result<bool> {
     if testing::accepts(code) {
         return Ok(true);
     }
     match factor.factor {
-        Factor::Totp => totp::verify(factor, code).await,
-        Factor::Email => email::verify(factor, code).await,
+        Factor::Totp => totp::verify(owner, factor, code).await,
+        Factor::Email => email::verify(owner, code).await,
         Factor::RecoveryCode | Factor::Passkey => Ok(false),
     }
 }
 
 /// Why `code` passed none of `rows`: [`Error::ExpiredCode`] when one is the email row and `code`
 /// its expired code, or else [`Error::InvalidCode`].
-pub(crate) async fn refusal(rows: &[MfaFactor], code: &str) -> laravel::Result<laravel::Error> {
-    if let Some(row) = rows.iter().find(|row| row.factor == Factor::Email)
-        && email::expired(row.user_id, code).await?
-    {
+pub(crate) async fn refusal(
+    owner: Owner,
+    rows: &[MfaFactor],
+    code: &str,
+) -> laravel::Result<laravel::Error> {
+    if rows.iter().any(|row| row.factor == Factor::Email) && email::expired(owner, code).await? {
         return Ok(Error::ExpiredCode.into());
     }
     Ok(Error::InvalidCode.into())

@@ -8,6 +8,7 @@ use laravel::rate_limit::{self, Limit};
 use laravel::time::ToSpan;
 
 use super::crypto;
+use crate::models::user::Owner;
 use crate::{
     EmailCode, EmailCodeMail, Error, Factor, HasMfa, Mfa, MfaConfig, MfaFactor, UsedCode, UserMfa,
     testing,
@@ -42,9 +43,11 @@ impl<U: HasMfa> UserMfa<'_, U> {
             .into());
         }
         let now = laravel::now().timestamp();
+        let Owner { user_type, user_id } = self.owner();
         db::table("mfa_factors")
             .insert_or_ignore(values! {
-                user_id: self.id(),
+                user_type: user_type,
+                user_id: user_id,
                 factor: Factor::Email,
                 created_at: now,
                 updated_at: now,
@@ -76,7 +79,7 @@ impl Mfa {
         let Some(user) = auth.user().await? else {
             return Err(laravel_http::auth::unauthenticated());
         };
-        if !MfaFactor::confirmed(user.mfa().id())
+        if !MfaFactor::confirmed(user.mfa().owner())
             .filter(MfaFactor::factor.eq(Factor::Email))
             .exists()
             .await?
@@ -89,7 +92,8 @@ impl Mfa {
 
 /// Draw a code, keep its digest as the user's one email code, and mail it.
 async fn send<U: HasMfa>(mfa: &UserMfa<'_, U>) -> laravel::Result<()> {
-    let user_id = mfa.id();
+    let owner = mfa.owner();
+    let Owner { user_type, user_id } = owner;
     let Some(address) = mfa.user.mfa_email() else {
         return Err(Error::Invalid {
             message: "The user has no email address to send a code to: give them one, or override HasMfa::mfa_email() for a model that keeps it elsewhere".to_owned(),
@@ -98,8 +102,11 @@ async fn send<U: HasMfa>(mfa: &UserMfa<'_, U>) -> laravel::Result<()> {
     };
     let config = MfaConfig::current();
     let max = u32::try_from(config.max_attempts).unwrap_or(u32::MAX);
-    if let Err(refused) =
-        rate_limit::attempt(&format!("mfa:email:{user_id}"), Limit::per_minute(max)).await?
+    if let Err(refused) = rate_limit::attempt(
+        &format!("mfa:email:{user_type}:{user_id}"),
+        Limit::per_minute(max),
+    )
+    .await?
     {
         return Err(Error::TooManyAttempts {
             retry_after: refused.retry_after().as_secs(),
@@ -112,7 +119,8 @@ async fn send<U: HasMfa>(mfa: &UserMfa<'_, U>) -> laravel::Result<()> {
         let code_hash = crypto::digest(&code)?;
         let spent = UsedCode::query()
             .filter(
-                UsedCode::user_id.eq(user_id)
+                UsedCode::user_type.eq(user_type)
+                    & UsedCode::user_id.eq(user_id)
                     & UsedCode::factor.eq(Factor::Email)
                     & UsedCode::code.eq(&code_hash),
             )
@@ -126,12 +134,13 @@ async fn send<U: HasMfa>(mfa: &UserMfa<'_, U>) -> laravel::Result<()> {
     db::table("mfa_email_codes")
         .upsert(
             values! {
+                user_type: user_type,
                 user_id: user_id,
                 code_hash: code_hash,
                 expires_at: now.checked_add(config.email_code_minutes.minutes())?.timestamp(),
                 created_at: now.timestamp(),
             },
-            ["user_id"],
+            ["user_type", "user_id"],
             ["code_hash", "expires_at", "created_at"],
         )
         .await?;
@@ -139,15 +148,16 @@ async fn send<U: HasMfa>(mfa: &UserMfa<'_, U>) -> laravel::Result<()> {
         code,
         minutes: config.email_code_minutes,
     })?;
-    testing::emailed(user_id);
+    testing::emailed(owner);
     Ok(())
 }
 
 /// Whether `code` is the user's unexpired email code, spending it so it passes once.
-pub(crate) async fn verify(factor: &MfaFactor, code: &str) -> laravel::Result<bool> {
+pub(crate) async fn verify(owner: Owner, code: &str) -> laravel::Result<bool> {
     let Some(row) = EmailCode::query()
         .filter(
-            EmailCode::user_id.eq(factor.user_id)
+            EmailCode::user_type.eq(owner.user_type)
+                & EmailCode::user_id.eq(owner.user_id)
                 & EmailCode::expires_at.gt(laravel::now())
                 & EmailCode::code_hash.is_in(crypto::digests(code.trim())?),
         )
@@ -156,7 +166,14 @@ pub(crate) async fn verify(factor: &MfaFactor, code: &str) -> laravel::Result<bo
     else {
         return Ok(false);
     };
-    if !UsedCode::spend(factor.user_id, Factor::Email, &row.code_hash).await? {
+    if !UsedCode::spend(
+        owner.user_type,
+        owner.user_id,
+        Factor::Email,
+        &row.code_hash,
+    )
+    .await?
+    {
         return Ok(false);
     }
     EmailCode::query()
@@ -169,10 +186,11 @@ pub(crate) async fn verify(factor: &MfaFactor, code: &str) -> laravel::Result<bo
 
 /// Whether `code` is the user's email code, past its `expires_at`: refused, but a new one would
 /// pass.
-pub(crate) async fn expired(user_id: i64, code: &str) -> laravel::Result<bool> {
+pub(crate) async fn expired(owner: Owner, code: &str) -> laravel::Result<bool> {
     EmailCode::query()
         .filter(
-            EmailCode::user_id.eq(user_id)
+            EmailCode::user_type.eq(owner.user_type)
+                & EmailCode::user_id.eq(owner.user_id)
                 & EmailCode::expires_at.le(laravel::now())
                 & EmailCode::code_hash.is_in(crypto::digests(code.trim())?),
         )

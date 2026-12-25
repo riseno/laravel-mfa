@@ -41,6 +41,32 @@ pub struct User {
 
 impl HasMfa for User {}
 
+/// A second kind of user in the same database, with its own ids.
+#[model]
+#[derive(Authenticatable)]
+pub struct Operator {
+    pub id: u64,
+    pub email: String,
+    #[serde(skip)]
+    pub password: PasswordHash,
+    #[serde(skip)]
+    pub remember_token: Option<RememberToken>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+impl HasMfa for Operator {}
+
+pub async fn operator() -> Operator {
+    let n = USERS.fetch_add(1, Ordering::Relaxed);
+    create!(Operator {
+        email: format!("operator{n}@example.com"),
+        password: laravel::hash::make("password").await.unwrap(),
+    })
+    .await
+    .unwrap()
+}
+
 /// Several instances of one application on one database.
 pub struct Cluster {
     pub apps: Vec<Application>,

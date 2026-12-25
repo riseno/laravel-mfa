@@ -67,5 +67,5 @@ pub async fn enable(user: &User) {
 
 /// A session in which `user` passed the challenge at `at`.
 pub fn passed(user: &User, at: Timestamp) -> Value {
-    json!({ "mfa.passed": { "user_id": id(user), "at": at.as_second() } })
+    json!({ "mfa.passed": { "user_type": "user", "user_id": id(user), "at": at.as_second() } })
 }

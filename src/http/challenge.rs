@@ -6,20 +6,25 @@ use std::pin::Pin;
 
 use laravel::auth::Auth;
 use laravel::context::Context;
+use laravel::http::Request;
 use laravel::rate_limit::{self, Limit};
 use laravel::session::Session;
 use laravel_http::session::SessionInternals as _;
 use serde::{Deserialize, Serialize};
 
 use crate::factors::{self, recovery};
+use crate::models::user::Owner;
+use crate::policy;
+use crate::service_provider::Settings;
 use crate::{ChallengeFailed, ChallengePassed, Error, Factor, HasMfa, Mfa, MfaConfig, MfaFactor};
 
 /// The session key of [`Passed`].
 pub(crate) const PASSED: &str = "mfa.passed";
 
 /// Who passed the second step in a session, and when.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Passed {
+    pub(crate) user_type: String,
     pub(crate) user_id: i64,
     /// When they passed the challenge, in Unix seconds.
     pub(crate) at: i64,
@@ -30,40 +35,42 @@ pub(crate) fn session() -> Option<Session> {
     Context::current().and_then(|context| Session::of(&context))
 }
 
-/// How `user_id` passed the second step in `session`, if they did.
-pub(crate) fn passed(session: &Session, user_id: i64) -> Option<Passed> {
+/// How `owner` passed the second step in `session`, if they did.
+pub(crate) fn passed(session: &Session, owner: Owner) -> Option<Passed> {
     session
         .get::<Passed>(PASSED)
-        .filter(|passed| passed.user_id == user_id)
+        .filter(|passed| passed.user_type == owner.user_type && passed.user_id == owner.user_id)
 }
 
-/// Note in `session` that `user_id` passed the challenge now, under a new session ID.
-pub(crate) fn mark_passed(session: &Session, user_id: i64) -> laravel::Result<()> {
+/// Note in `session` that `owner` passed the challenge now, under a new session ID.
+pub(crate) fn mark_passed(session: &Session, owner: Owner) -> laravel::Result<()> {
     session.regenerate()?;
     session.put(
         PASSED,
         Passed {
-            user_id,
+            user_type: owner.user_type.to_owned(),
+            user_id: owner.user_id,
             at: laravel::now().timestamp().as_second(),
         },
     );
     Ok(())
 }
 
-/// The keys `user_id`'s attempts are counted under: the minute's and the day's.
-fn attempts_keys(user_id: i64) -> [String; 2] {
+/// The keys `owner`'s attempts are counted under: the minute's and the day's.
+fn attempts_keys(owner: Owner) -> [String; 2] {
+    let Owner { user_type, user_id } = owner;
     [
-        format!("mfa:attempts:{user_id}"),
-        format!("mfa:attempts:day:{user_id}"),
+        format!("mfa:attempts:{user_type}:{user_id}"),
+        format!("mfa:attempts:day:{user_type}:{user_id}"),
     ]
 }
 
-/// Count a code `user_id` gave, refusing it past `MFA_MAX_ATTEMPTS` this minute or
+/// Count a code `owner` gave, refusing it past `MFA_MAX_ATTEMPTS` this minute or
 /// `MFA_MAX_DAILY_ATTEMPTS` today.
-pub(crate) async fn attempt(user_id: i64) -> laravel::Result<()> {
+pub(crate) async fn attempt(owner: Owner) -> laravel::Result<()> {
     let config = MfaConfig::current();
     let max = |n: i64| u32::try_from(n).unwrap_or(u32::MAX);
-    let [minute, day] = attempts_keys(user_id);
+    let [minute, day] = attempts_keys(owner);
     // The minute's limit first, so a code it refuses doesn't spend one of the day's.
     for (key, limit) in [
         (minute, Limit::per_minute(max(config.max_attempts))),
@@ -79,15 +86,44 @@ pub(crate) async fn attempt(user_id: i64) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Forget `user_id`'s attempts, once a code was right.
-pub(crate) async fn clear(user_id: i64) -> laravel::Result<()> {
-    for key in attempts_keys(user_id) {
+/// Forget `owner`'s attempts, once a code was right.
+pub(crate) async fn clear(owner: Owner) -> laravel::Result<()> {
+    for key in attempts_keys(owner) {
         rate_limit::clear(&key).await?;
     }
     Ok(())
 }
 
 impl Mfa {
+    /// Whether the signed-in user of `request` passed the second step: in this session, or on a
+    /// device they remembered. `false` for a guest, and for a user who passed no challenge, so
+    /// for one with no factor: to let those through, as `RequireMfa` does, ask
+    /// `user.mfa().enabled()` first.
+    ///
+    /// ```no_run
+    /// use laravel::http::Request;
+    /// use laravel_mfa::prelude::*;
+    ///
+    /// # async fn example<U: HasMfa>(request: Request, user: U) -> laravel::Result<()> {
+    /// if user.mfa().enabled().await? && !Mfa::passed(&request).await? {
+    ///     // refuse, or send them to the challenge
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub async fn passed(request: &Request) -> laravel::Result<bool> {
+        let settings = laravel::resolve::<Settings>().await?;
+        let Some(user) = (settings.users)(request).await? else {
+            return Ok(false);
+        };
+        let session = request.session().ok();
+        if session.is_some_and(|session| passed(session, user.owner).is_some()) {
+            return Ok(true);
+        }
+        Ok(policy::devices::recognizes(request, user.owner)
+            .await?
+            .is_some())
+    }
+
     /// Check the second step's `code` for the signed-in user: a TOTP code, an email code or a
     /// recovery code, whichever it is. Passing it lets them through `RequireMfa`.
     ///
@@ -161,21 +197,28 @@ impl<U: HasMfa> PendingChallenge<'_, U> {
                 "Mfa::challenge needs a session: use it in routes of the `web` group, which start one",
             )
         })?;
-        let user_id = user.mfa().id();
-        attempt(user_id).await?;
-        let confirmed = MfaFactor::confirmed(user_id).get().await?;
+        let owner = user.mfa().owner();
+        let Owner { user_type, user_id } = owner;
+        attempt(owner).await?;
+        let confirmed = MfaFactor::confirmed(owner).get().await?;
         if confirmed.is_empty() {
             return Err(Error::NotEnabled.into());
         }
-        let Some(factor) = check(user_id, &confirmed, self.code).await? else {
-            ChallengeFailed { user_id }.dispatch().await?;
-            return Err(factors::refusal(&confirmed, self.code).await?);
+        let Some(factor) = check(owner, &confirmed, self.code).await? else {
+            ChallengeFailed { user_type, user_id }.dispatch().await?;
+            return Err(factors::refusal(owner, &confirmed, self.code).await?);
         };
-        clear(user_id).await?;
-        mark_passed(&session, user_id)?;
-        ChallengePassed { user_id, factor }.dispatch().await?;
+        clear(owner).await?;
+        mark_passed(&session, owner)?;
+        ChallengePassed {
+            user_type,
+            user_id,
+            factor,
+        }
+        .dispatch()
+        .await?;
         if self.remember_device {
-            crate::policy::devices::remember(&session, user_id).await?;
+            policy::devices::remember(&session, owner).await?;
         }
         Ok(factor)
     }
@@ -193,17 +236,17 @@ impl<'a, U: HasMfa> IntoFuture for PendingChallenge<'a, U> {
 /// The factor `code` passes for, spent: a recovery code has a dash, any other code is tried
 /// against each confirmed factor.
 async fn check(
-    user_id: i64,
+    owner: Owner,
     confirmed: &[MfaFactor],
     code: &str,
 ) -> laravel::Result<Option<Factor>> {
     if code.contains('-') {
-        return Ok(recovery::verify(user_id, code)
+        return Ok(recovery::verify(owner, code)
             .await?
             .then_some(Factor::RecoveryCode));
     }
     for factor in confirmed {
-        if factors::verify(factor, code).await? {
+        if factors::verify(owner, factor, code).await? {
             return Ok(Some(factor.factor));
         }
     }

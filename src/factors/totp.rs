@@ -8,6 +8,7 @@ use qrcode::render::svg;
 use totp_rs::{Builder, Secret};
 
 use crate::config::MfaConfig;
+use crate::models::user::Owner;
 use crate::{Error, Factor, HasMfa, MfaFactor, UsedCode, UserMfa};
 
 /// A new secret for the user's authenticator app, from
@@ -64,7 +65,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// # Ok(()) }
     /// ```
     pub async fn enable_totp(&self) -> laravel::Result<TotpSetup> {
-        let user_id = self.id();
+        let Owner { user_type, user_id } = self.owner();
         let issuer = MfaConfig::current()
             .issuer
             .unwrap_or_else(|| laravel::config().app.name.clone());
@@ -88,6 +89,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
         let now = laravel::now().timestamp();
         let inserted = db::table("mfa_factors")
             .insert_or_ignore(values! {
+                user_type: user_type,
                 user_id: user_id,
                 factor: Factor::Totp,
                 secret: encrypted.clone(),
@@ -120,7 +122,7 @@ impl<U: HasMfa> UserMfa<'_, U> {
 /// Whether `code` is `factor`'s code at a time step within `MFA_TOTP_WINDOW` of now, spending
 /// the row's step, as `"{factor.id}:{step}"`, so it passes once: a re-enabled app is a new row,
 /// whose codes pass in the step the old one's last code was spent.
-pub(crate) async fn verify(factor: &MfaFactor, code: &str) -> laravel::Result<bool> {
+pub(crate) async fn verify(owner: Owner, factor: &MfaFactor, code: &str) -> laravel::Result<bool> {
     let Some(secret) = &factor.secret else {
         return Ok(false);
     };
@@ -136,7 +138,7 @@ pub(crate) async fn verify(factor: &MfaFactor, code: &str) -> laravel::Result<bo
         return Ok(false);
     };
     let spent = format!("{}:{step}", factor.id);
-    if !UsedCode::spend(factor.user_id, Factor::Totp, &spent).await? {
+    if !UsedCode::spend(owner.user_type, owner.user_id, Factor::Totp, &spent).await? {
         return Ok(false);
     }
     MfaFactor::query()

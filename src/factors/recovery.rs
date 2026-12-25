@@ -3,6 +3,7 @@
 use laravel::db::{self, col, values};
 
 use crate::factors::crypto::{self, CODE_ALPHABET};
+use crate::models::user::Owner;
 use crate::{HasMfa, RecoveryCode, RecoveryCodeUsed, RecoveryCodesGenerated, UserMfa};
 
 impl<U: HasMfa> UserMfa<'_, U> {
@@ -16,7 +17,8 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// # Ok(()) }
     /// ```
     pub async fn generate_recovery_codes(&self) -> laravel::Result<Vec<String>> {
-        let user_id = self.id();
+        let owner = self.owner();
+        let Owner { user_type, user_id } = owner;
         let key = U::META.key.get(self.user);
         let codes = (0..10)
             .map(|_| {
@@ -28,7 +30,12 @@ impl<U: HasMfa> UserMfa<'_, U> {
         let rows = codes
             .iter()
             .map(|code| {
-                Ok(values! { user_id: user_id, code_hash: crypto::digest(code)?, created_at: now })
+                Ok(values! {
+                    user_type: user_type,
+                    user_id: user_id,
+                    code_hash: crypto::digest(code)?,
+                    created_at: now,
+                })
             })
             .collect::<laravel::Result<Vec<_>>>()?;
         db::transaction_with_attempts(3, async |tx| {
@@ -44,9 +51,11 @@ impl<U: HasMfa> UserMfa<'_, U> {
                     .first::<U::Key>()
                     .await?;
             }
-            unused_or_used(user_id).delete().await?;
+            unused_or_used(owner).delete().await?;
             db::table("mfa_recovery_codes").insert(rows.clone()).await?;
-            RecoveryCodesGenerated { user_id }.dispatch().await
+            RecoveryCodesGenerated { user_type, user_id }
+                .dispatch()
+                .await
         })
         .await?;
         Ok(codes)
@@ -62,24 +71,26 @@ impl<U: HasMfa> UserMfa<'_, U> {
     /// # Ok(()) }
     /// ```
     pub async fn recovery_codes_left(&self) -> laravel::Result<u64> {
-        unused(self.id()).count().await
+        unused(self.owner()).count().await
     }
 }
 
-fn unused_or_used(user_id: i64) -> db::Builder<RecoveryCode> {
-    RecoveryCode::query().filter(RecoveryCode::user_id.eq(user_id))
+fn unused_or_used(owner: Owner) -> db::Builder<RecoveryCode> {
+    RecoveryCode::query().filter(
+        RecoveryCode::user_type.eq(owner.user_type) & RecoveryCode::user_id.eq(owner.user_id),
+    )
 }
 
-fn unused(user_id: i64) -> db::Builder<RecoveryCode> {
-    unused_or_used(user_id).filter(RecoveryCode::used_at.is_null())
+fn unused(owner: Owner) -> db::Builder<RecoveryCode> {
+    unused_or_used(owner).filter(RecoveryCode::used_at.is_null())
 }
 
-/// Whether `code` is one of `user_id`'s unused recovery codes, spending it with an `UPDATE ..
+/// Whether `code` is one of `owner`'s unused recovery codes, spending it with an `UPDATE ..
 /// WHERE used_at IS NULL` that one server's call changes, and dispatching `RecoveryCodeUsed`.
-pub(crate) async fn verify(user_id: i64, code: &str) -> laravel::Result<bool> {
+pub(crate) async fn verify(owner: Owner, code: &str) -> laravel::Result<bool> {
     let code = code.trim().to_uppercase();
-    let Some(row) = unused(user_id)
-        .filter(RecoveryCode::code_hash.is_in(crypto::digests(&code)?))
+    let Some(row) = unused(owner)
+        .filter(RecoveryCode::code_hash.is_in(crypto::stored_digests(&code).await?))
         .first()
         .await?
     else {
@@ -92,8 +103,15 @@ pub(crate) async fn verify(user_id: i64, code: &str) -> laravel::Result<bool> {
             .await?
             == 1;
         if spent {
-            let left = unused(user_id).count().await?;
-            RecoveryCodeUsed { user_id, left }.dispatch().await?;
+            let left = unused(owner).count().await?;
+            let Owner { user_type, user_id } = owner;
+            RecoveryCodeUsed {
+                user_type,
+                user_id,
+                left,
+            }
+            .dispatch()
+            .await?;
         }
         Ok(spent)
     })
