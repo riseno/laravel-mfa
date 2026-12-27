@@ -6,10 +6,15 @@ after the password, and again before a risky page, and remembers the browsers us
 code works once and the attempt limit holds when many servers check codes at once. With the
 `organization` feature, each laravel-organization organization can require it of its members.
 
+Laravel Rust 0.6 added [two-factor authentication](https://github.com/laravel/rust/blob/v0.7.0/docs/two-factor-authentication.md)
+of its own: authenticator apps and recovery codes, checked as the user signs in. Use it if that's all
+you need. This package adds passkeys, email codes, remembered devices, step-up on a route and who
+must have it, by role or organization. Use one or the other for a user: each keeps its own secrets.
+
 ## At a glance
 
 ```toml
-laravel-mfa = { version = "0.4", features = ["passkeys"] }   # and "organization", for its policy
+laravel-mfa = { version = "0.5", features = ["passkeys"] }   # and "organization", for its policy
 ```
 
 ```rust,no_run
@@ -66,11 +71,12 @@ Every type, method, setting, route, event, table and message is in the [referenc
 
 ```toml
 [dependencies]
-laravel-mfa = "0.4"
-# laravel-mfa = { version = "0.4", features = ["passkeys", "organization"] }
+laravel-mfa = "0.5"
+# laravel-mfa = { version = "0.5", features = ["passkeys", "organization"] }
 ```
 
-laravel-mfa 0.4 and 0.3 are for Laravel Rust 0.5; 0.2 is for Laravel Rust 0.4 and 0.1 for Laravel Rust 0.3.
+laravel-mfa 0.5 is for Laravel Rust 0.7; 0.4 and 0.3 are for Laravel Rust 0.5, 0.2 for Laravel Rust 0.4
+and 0.1 for Laravel Rust 0.3.
 Laravel Rust 0.4 gives the remember-me cookie no expiry date, so a user who signed in with it signs
 in again once their session expires; the package's own remembered devices are unaffected.
 
@@ -108,7 +114,7 @@ impl HasMfa for User {}
 
 Then `cargo run -- migrate`: the package keeps eight tables, `mfa_factors`, `mfa_recovery_codes`,
 `mfa_used_codes`, `mfa_email_codes`, `mfa_passkeys`, `mfa_remembered_devices`,
-`mfa_requirements` and `mfa_previous_keys`. It needs Laravel Rust 0.5 with a database (SQLite, PostgreSQL or MySQL),
+`mfa_requirements` and `mfa_previous_keys`. It needs Laravel Rust 0.7 with a database (SQLite, PostgreSQL or MySQL),
 sessions (the `web` route group has them), a cache store every server shares in production, and
 the scheduler's cron entry, as `mfa:prune` runs on a schedule the package registers itself:
 
@@ -446,8 +452,8 @@ providers.add(MfaServiceProvider::<User>::new().require(Requirement::Everyone));
 With the `organization` feature, each organization says whether its members must have it:
 
 ```toml
-laravel-mfa = { version = "0.4", features = ["organization"] }
-laravel-organization = "0.5"
+laravel-mfa = { version = "0.5", features = ["organization"] }
+laravel-organization = "0.6"
 ```
 
 ```rust,no_run
@@ -527,7 +533,7 @@ let (first, second) = tokio::join!(Mfa::challenge(&auth, "123456"), Mfa::challen
   server in. A recovery code is spent, and a factor turned on, by a conditional `UPDATE`, so
   `FactorEnabled` goes out once. A passkey's sign counter moves by compare-and-set, so a cloned
   authenticator's replay is refused.
-- **MySQL with the `database` cache store**: Laravel Rust 0.3.0, 0.4.0 and 0.5.0's `DatabaseStore::add` can
+- **MySQL with the `database` cache store**: Laravel Rust's `DatabaseStore::add` (0.3 to 0.7) can
   deadlock on MySQL when requests race on a user's expired attempt counter, and the request that
   loses fails with a 500. It fails closed: the code it carried is never checked. Redis doesn't
   have it.

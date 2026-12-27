@@ -3,6 +3,17 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the version
 [Semantic Versioning](https://semver.org/).
 
+## 0.5.0
+
+2026-12-27. Support for Laravel Rust 0.7.0 (and laravel-organization 0.6 for the `organization`
+feature). 0.4 is for Laravel Rust 0.5. No change to the package's API or tables.
+
+### Upgrading
+
+Move your app to Laravel Rust 0.7, following its
+[upgrade guide](https://github.com/laravel/rust/blob/v0.7.0/docs/upgrade.md) for 0.6 and 0.7, and
+to laravel-organization 0.6 if you use it.
+
 ## 0.4.0
 
 2026-12-25. More than one kind of user in one database, and `APP_KEY` rotation that keeps what was
